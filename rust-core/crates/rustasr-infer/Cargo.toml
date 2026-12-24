@@ -1,0 +1,22 @@
+[package]
+name = "rustasr-infer"
+version = "0.1.0"
+edition = "2021"
+description = "Compact pure-Rust Chinese + English ASR CTC inference engine. Zero PyTorch, zero ONNX, only matrixmultiply."
+
+[lib]
+name = "rustasr_infer"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rustasr-infer"
+path = "src/main.rs"
+
+[dependencies]
+matrixmultiply = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

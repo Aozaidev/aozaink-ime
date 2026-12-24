@@ -1,0 +1,22 @@
+[package]
+name = "olsingle-infer"
+version = "0.1.0"
+edition = "2021"
+description = "Minimal Rust inference engine for olsingle25 (CfC + spatial + Engram). No PyTorch, no ONNX."
+
+[lib]
+name = "olsingle_infer"
+path = "src/lib.rs"
+
+[[bin]]
+name = "olsingle-infer"
+path = "src/main.rs"
+
+[dependencies]
+matrixmultiply = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

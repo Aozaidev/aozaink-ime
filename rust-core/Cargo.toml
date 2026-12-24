@@ -1,0 +1,36 @@
+[package]
+name = "rust_ime_core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "rust_ime_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+olsingle-infer = { path = "crates/olsingle-infer" }
+swype-infer = { path = "crates/swype-infer" }
+rustasr-infer = { path = "crates/rustasr-infer" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+codegen-units = 1
+
+[profile.release.package.olsingle-infer]
+opt-level = 3
+
+[profile.release.package.swype-infer]
+opt-level = 3
+
+[profile.release.package.rustasr-infer]
+opt-level = 3
+
+[profile.release.package.matrixmultiply]
+opt-level = 3

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 108 108">
+  <rect id="background" width="108" height="108" fill="#182433"/>
+  <g id="foreground">
+    <!-- A nib + inward-tapering left leg with true transparent slit & circular breather hole -->
+    <path
+      fill="#F2F2EE"
+      d="M52.7 22.4 L32.5 52 L40 77.5 L48.2 77.5 L42.6 58.5 L46.5 50.5 L54 44.2 L62 51 L74.82 51 L55.3 22.4 L55.3 36.1336 A2.7 2.7 0 1 1 52.7 36.1336 Z"/>
+    <!-- Z stroke tapering inward along the right pentagon edge and docking flush with A -->
+    <path
+      fill="#6C8EAD"
+      d="M46.2 50.5 L74.48 50.5 L75.5 52 L73.59 58.5 L58.2 69.5 L70.35 69.5 L68 77.5 L48 77.5 L45.64 69.5 L60.5 58.5 L42.4 58.5 Z"/>
+  </g>
+</svg>

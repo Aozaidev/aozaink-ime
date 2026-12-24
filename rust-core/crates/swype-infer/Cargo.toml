@@ -1,0 +1,12 @@
+[package]
+name = "swype-infer"
+version = "0.1.0"
+edition = "2021"
+description = "Ultra-mini pure-Rust inference engine for English 26-key Swype CTC (Bi-LiquidCfC + MSDS-Conv1d). Zero PyTorch, zero ONNX."
+
+[lib]
+name = "swype_infer"
+path = "src/lib.rs"
+
+[dependencies]
+matrixmultiply = "0.3"

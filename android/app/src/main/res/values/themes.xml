@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.RustIme" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/app_accent</item>
+        <item name="android:windowBackground">@color/app_bg</item>
+    </style>
+
+    <style name="KbKeyBase">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_marginHorizontal">2.5dp</item>
+        <item name="android:layout_marginVertical">2.5dp</item>
+        <item name="android:background">@drawable/key_bg</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingHorizontal">1dp</item>
+        <item name="android:paddingVertical">2dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+
+    <style name="KbT9Key" parent="KbKeyBase">
+        <item name="android:textSize">13.5dp</item>
+        <item name="android:maxLines">2</item>
+        <item name="android:lineSpacingMultiplier">0.92</item>
+    </style>
+
+    <style name="KbEnKey" parent="KbKeyBase">
+        <item name="android:textSize">18dp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:layout_marginHorizontal">2.2dp</item>
+        <item name="android:layout_marginVertical">3.5dp</item>
+    </style>
+
+    <style name="KbActionKey" parent="KbKeyBase">
+        <item name="android:background">@drawable/key_action_bg</item>
+        <item name="android:textColor">@color/text_secondary</item>
+        <item name="android:textSize">13dp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:autoSizeTextType">uniform</item>
+        <item name="android:autoSizeMinTextSize">9dp</item>
+        <item name="android:autoSizeMaxTextSize">13dp</item>
+        <item name="android:autoSizeStepGranularity">1dp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+
+    <style name="KbActionIconKey" parent="KbKeyBase">
+        <item name="android:background">@drawable/key_action_bg</item>
+        <item name="android:scaleType">centerInside</item>
+        <item name="android:padding">10dp</item>
+    </style>
+
+    <style name="KbReturnKey" parent="KbKeyBase">
+        <item name="android:background">@drawable/key_accent_bg</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">13dp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:scaleType">centerInside</item>
+        <item name="android:padding">10dp</item>
+    </style>
+
+    <style name="KbToolbarIconBtn">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:background">@drawable/borderless_item_bg</item>
+        <item name="android:scaleType">centerInside</item>
+        <item name="android:paddingHorizontal">13dp</item>
+        <item name="android:paddingVertical">8dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+</resources>

@@ -1,0 +1,48 @@
+# Signing keys, secrets & machine-local configs
+*.jks
+*.keystore
+keystore.properties
+.env
+.env.*
+!.env.example
+android/local.properties
+
+# Model weights (kept locally, not tracked in git)
+*.safetensors
+android/.pack_master_key
+rust-core/src/pack_key.rs
+
+# Offline corpus / LM build caches
+tools/*_cache/
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+
+# Rust build outputs
+rust-core/target/
+rust-core/crates/*/target/
+
+# Android / Gradle / IDE build & cache files
+.idea/
+.gradle/
+.kotlin/
+**/build/
+android/captures/
+android/app/src/main/jniLibs/
+*.iml
+*.apk
+*.aab
+*.log
+.vscode/
+
+# Local design previews, notes & agent docs (kept locally, untracked)
+design-preview/
+WORKLOG.md
+PLAN.md
+AGENTS.md
+docs/expandable_dict_survey.md
+
+# OS artifacts
+.DS_Store
+Thumbs.db

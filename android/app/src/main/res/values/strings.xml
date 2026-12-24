@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aozaink</string>
+    <string name="ime_service_name">Aozaink</string>
+    <string name="setup_title">Aozaink</string>
+    <string name="setup_subtitle">9键 / 26键中文 + 26键英文 + 手写 · 零大模型 · 零联网权限</string>
+    <string name="btn_enable_ime">1. 在系统设置中启用“Aozaink”</string>
+    <string name="btn_switch_ime">2. 切换当前输入法为“Aozaink”</string>
+    <string name="test_input_hint">点击这里测试 9键中文 / 26键英文输入…</string>
+</resources>

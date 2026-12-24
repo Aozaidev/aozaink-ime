@@ -1,0 +1,90 @@
+# Aozaink (`aozaink-ime`)
+
+> 离线优先、零联网权限、零大模型的 Android 输入法（Rust 核心 + Android 原生 IME）  
+> 当前版本：**`v0.5.38`**
+
+---
+
+## 核心特性
+
+- **9 键 & 26 键中文输入**
+  - 9 键简拼索引、多段顺序音节锁定与精确字母锁定，支持长按四向滑选与 9 键表面直写手写并存。
+  - 支持 26 键中文全拼输入，以及双向模糊音（`zh↔z`、`ch↔c`、`sh↔s`、`ang↔an`、`eng↔en`、`ing↔in`、`n↔l`、`f↔h`）。
+- **中英双语 26 键滑行输入（Swype）**：纯 Rust 推理引擎（模型权重闭源，官方 Release 内加密打包）。
+- **离线二进制词库与整句语言模型**：`rime-ice` + Fcitx5 `lm_sc.arpa` + 口语统计 Bigram 编译为 `ime_dict.bin`（明文随仓库提供，词库本身按 GPL-3.0 授权）。
+- **离线手写识别与离线语音识别**：纯 Rust 推理引擎（模型权重闭源，官方 Release 内加密打包）。
+- **日常效率与系统体验**：拼音表面手写、Emoji 候选与专栏、单手模式、离线剪贴板历史、快捷短语、符号面板、空格滑动光标、墨/宣纸墨双风格宿主界面并自动跟随系统主题。
+
+---
+
+## 目录结构
+
+```text
+rust-ime/
+├── rust-core/                  # Rust 核心引擎（拼音解码、Viterbi、热区、Emoji、手写/滑行/ASR 推理、JNI 桥）
+│   ├── src/
+│   │   ├── pack_crypto.rs      # ChaCha20-Poly1305 / SHA-256 纯 Rust 实现
+│   │   ├── pack_loader.rs      # 密文内存解密 + zlib 解压加载（含证书校验）
+│   │   └── ...
+│   ├── crates/
+│   │   ├── olsingle-infer/     # 纯 Rust 手写模型推理引擎
+│   │   ├── swype-infer/        # 纯 Rust 滑行模型推理引擎
+│   │   └── rustasr-infer/      # 纯 Rust 语音识别推理引擎
+│   └── data/pinyin_dict.tsv
+├── android/                    # Android IME 应用与宿主 UI（Kotlin + XML）
+│   ├── build-rust.ps1          # Android NDK 双架构交叉编译脚本（自动生成 JNI 注册与本地密钥模块）
+│   └── app/src/main/assets/
+│       ├── dict/ime_dict.bin   # 离线二进制词典与 Bigram 模型（GPL-3.0，见 THIRD_PARTY_NOTICES.md）
+│       └── ext_dicts/          # 领域扩展词库 TSV（来源 THUOCL）
+└── tools/                      # 离线词库、图标与模型加密打包工具脚本
+```
+
+> 三个模型权重（`swype`、`mixsingle4`、`asr/small_spd`）不在本仓库中。官方 GitHub Release 的 APK 内置它们的加密包 `m0.bin`、`m1.bin`、`m2.bin`，解压 APK 无法直接获取模型权重。`asr/base` 不随任何安装包分发。
+
+---
+
+## 构建与测试
+
+### 1. 运行 Rust 单元测试
+```powershell
+cd rust-core
+cargo test --release --offline
+```
+> 首次编译若缺少本地 `pack_key.rs`，`build.rs` 会自动调用 `tools/build_enc_assets.py --key-only` 在本地生成随机主密钥及密钥模块（均不进入 git）。
+
+### 2. 交叉编译 Android 原生库（`.so`）
+需要本机已配置 Android NDK 与 `cargo-ndk`（输出至 `android/app/src/main/jniLibs/`）：
+```powershell
+cd android
+.\build-rust.ps1
+```
+
+### 3. 构建 Android APK
+```powershell
+cd android
+.\gradlew assembleDebug
+.\gradlew assembleRelease
+```
+- **不放置模型权重的第三方构建**：Debug / Release 都会自动走明文词库 `dict/ime_dict.bin`；三个私有模型缺失时对应模型功能不启用，但 9 键/26 键拼音、词库整句、Emoji、快捷短语等核心功能均可正常编译和使用。
+- **本地持有模型的 Release 构建**：Gradle 的 `generateEncryptedReleaseAssets` 任务会调用 `tools/build_enc_assets.py` 将本地存在的模型压缩加密为 `m0~m2.bin`（用本机 `.pack_master_key` 加密，`.so` 密钥分片与之匹配），并自动从 Release 资产中剔除模型明文目录。第三方用自己的密钥编出的 Release 包只能加载他自己模型对应的密文包（模型证书白名单默认包含官方发布证书与本机 debug 证书；自签 release 证书如需自训模型，可自行调整 `tools/build_enc_assets.py` 的证书白名单逻辑）。
+- 签名配置放在 `android/keystore.properties`（不入库）。
+
+### 4. 重建离线二进制词典（可选）
+如需从上游 `.dict.yaml` 和 ARPA 重新编译词库（下载来源见 `THIRD_PARTY_NOTICES.md`）：
+```powershell
+python tools/build_binary_dict.py `
+  tools/rime_ice_cache/8105.dict.yaml tools/rime_ice_cache/base.dict.yaml `
+  --merge-tsv rust-core/data/pinyin_dict.tsv `
+  --arpa tools/lm_cache/lccc_spoken.arpa `
+  --arpa-anchor tools/lm_cache/lm_sc.arpa `
+  -o android/app/src/main/assets/dict/ime_dict.bin
+```
+
+---
+
+## 许可证与第三方声明
+
+- **代码**：MIT License（见 `LICENSE`），允许自由修改与再分发。
+- **词库 `ime_dict.bin`**：因包含 GPL-3.0 授权的 `rime-ice` 衍生物，词库文件本身按 **GPL-3.0** 授权（见 `licenses/GPL-3.0.txt`）。它未加密、未绑定签名证书，任何人可修改后自行构建运行。
+- **模型权重**：`swype`、`mixsingle4`、`small_spd` 三个模型权重为闭源私有产物，不随源码分发，官方 Release 中仅授权在官方签名包内解密使用。
+- 完整第三方来源、论文引用与许可说明见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。

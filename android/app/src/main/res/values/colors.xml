@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="kb_bg">#E9E9ED</color>
+    <color name="kb_bar_bg">#E9E9ED</color>
+    <color name="kb_well_bg">#DFDFE4</color>
+    <color name="kb_hairline">#1A000000</color>
+
+    <color name="key_face">#FFFFFF</color>
+    <color name="key_face_pressed">#DCDCE2</color>
+    <color name="key_action_face">#D4D5DC</color>
+    <color name="key_action_face_pressed">#C0C2CA</color>
+    <color name="key_action_face_selected">#B4B7C2</color>
+    <color name="key_return_face">#CACCD5</color>
+    <color name="key_return_face_pressed">#B6B9C4</color>
+    <color name="key_shadow">#B8BAC2</color>
+
+    <color name="wash_pressed">#12000000</color>
+    <color name="wash_selected">#1A000000</color>
+
+    <color name="flick_bg">#FFFFFF</color>
+    <color name="flick_active_bg">#D0D2DA</color>
+
+    <color name="text_primary">#1C1C1E</color>
+    <color name="text_secondary">#525258</color>
+    <color name="text_muted">#8A8A90</color>
+
+    <!-- Host UI: AoZai 宣 (paper & cinnabar) -->
+    <color name="app_bg">#F6F2EA</color>
+    <color name="app_bar_bg">#F6F2EA</color>
+    <color name="app_page_top">#F8F4EC</color>
+    <color name="app_card_bg">#EFE9DD</color>
+    <color name="app_well">#EFE9DD</color>
+    <color name="app_card_stroke">#DCD6CA</color>
+    <color name="app_field_bg">#EFE9DD</color>
+    <color name="app_ink">#1C1A17</color>
+    <color name="app_ink_2">#5E584E</color>
+    <color name="app_muted">#8F877A</color>
+    <color name="app_faint">#B2AA9B</color>
+    <color name="app_accent">#B3160E</color>
+    <color name="app_accent_pressed">#99130B</color>
+    <color name="app_red_text">#B3291E</color>
+    <color name="app_accent_on">#FCFAF5</color>
+    <color name="app_line">#DCD6CA</color>
+    <color name="app_line_soft">#E1DACD</color>
+    <color name="app_dash">#CCC3B3</color>
+    <color name="app_field_bottom">#C5BCAC</color>
+    <color name="app_seg_bg">#ECE6DA</color>
+    <color name="app_seg_border">#CFC7B9</color>
+    <color name="app_grid_line">#0A7A6648</color>
+    <color name="app_secondary_btn">#ECE6DA</color>
+    <color name="app_secondary_btn_pressed">#E1DACD</color>
+    <color name="app_tag_bg">#EFE9DD</color>
+    <color name="app_tag_text">#B3291E</color>
+    <color name="app_status_ok">#3B7A5B</color>
+    <color name="app_status_warn">#B97B23</color>
+    <color name="app_status_idle">#8F877A</color>
+</resources>
