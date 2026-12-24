@@ -50,10 +50,11 @@ impl RustASRModel {
     }
 
     fn new(cfg: Config, weights: Weights, vocab: Option<Vocab>) -> Result<Self, String> {
-        let proto = weights.f32("head.proto")?;
-        let proto_norm = l2_normalize_rows(proto, cfg.vocab_size, cfg.bottleneck_dim, 1e-6);
-        let raw_scale = weights.f32("head.logit_scale")?[0];
-        let logit_scale = raw_scale.clamp(1.0, 64.0);
+        let proto_norm = {
+            let proto = weights.dequant_to_vec("head.proto")?;
+            l2_normalize_rows(&proto, cfg.vocab_size, cfg.bottleneck_dim, 1e-6)
+        };
+        let logit_scale = weights.with_f32("head.logit_scale", |s| s[0])?.clamp(1.0, 64.0);
         let fbank = FbankExtractor::new(FbankConfig {
             n_mels: cfg.in_mels,
             ..Default::default()
@@ -70,11 +71,12 @@ impl RustASRModel {
 
     /// Run prototype classifier head on `h` [T, D] -> logits [T, V].
     fn run_head(&self, h: &[f32], t: usize) -> Result<Vec<f32>, String> {
-        let bn_w = self.weights.f32("head.bottleneck.weight")?;
-        let bn_b = self.weights.f32("head.bottleneck.bias")?;
-        let bias = self.weights.f32("head.bias")?;
-
-        let z = linear_rows(h, t, bn_w, Some(bn_b), self.cfg.d_model, self.cfg.bottleneck_dim);
+        let w = &self.weights;
+        let z = w.with_f32("head.bottleneck.weight", |bn_w| {
+            w.with_f32("head.bottleneck.bias", |bn_b| {
+                linear_rows(h, t, bn_w, Some(bn_b), self.cfg.d_model, self.cfg.bottleneck_dim)
+            })
+        })??;
         let z_norm = l2_normalize_rows(&z, t, self.cfg.bottleneck_dim, 1e-6);
         let mut logits = linear_rows(
             &z_norm,
@@ -86,6 +88,7 @@ impl RustASRModel {
         );
         let sc = self.logit_scale;
         let v = self.cfg.vocab_size;
+        let bias = w.f32("head.bias")?;
         for ti in 0..t {
             let row = &mut logits[ti * v..(ti + 1) * v];
             for j in 0..v {
@@ -96,30 +99,26 @@ impl RustASRModel {
     }
 
     fn run_swiglu(&self, x: &[f32], t: usize, prefix: &str) -> Result<Vec<f32>, String> {
+        let w = &self.weights;
         let d = self.cfg.d_model;
         let ffn = self.cfg.ffn_dim;
         let mut u = x.to_vec();
-        rms_norm_rows(
-            &mut u,
-            t,
-            d,
-            self.weights.f32(&format!("{prefix}.norm.weight"))?,
-            self.cfg.norm_eps,
-        );
-        let gate = linear_rows(&u, t, self.weights.f32(&format!("{prefix}.w_gate.weight"))?, None, d, ffn);
-        let up = linear_rows(&u, t, self.weights.f32(&format!("{prefix}.w_up.weight"))?, None, d, ffn);
+        w.with_f32(&format!("{prefix}.norm.weight"), |nw| {
+            rms_norm_rows(&mut u, t, d, nw, self.cfg.norm_eps)
+        })?;
+        let gate = w.with_f32(&format!("{prefix}.w_gate.weight"), |m| {
+            linear_rows(&u, t, m, None, d, ffn)
+        })?;
+        let up = w.with_f32(&format!("{prefix}.w_up.weight"), |m| {
+            linear_rows(&u, t, m, None, d, ffn)
+        })?;
         let mut h = vec![0f32; t * ffn];
         for i in 0..h.len() {
             h[i] = silu(gate[i]) * up[i];
         }
-        Ok(linear_rows(
-            &h,
-            t,
-            self.weights.f32(&format!("{prefix}.w_down.weight"))?,
-            None,
-            ffn,
-            d,
-        ))
+        w.with_f32(&format!("{prefix}.w_down.weight"), |m| {
+            linear_rows(&h, t, m, None, ffn, d)
+        })
     }
 
     /// Forward pass from [T_in, in_mels] row-major Fbank -> (logits [T_out, V], T_out).
@@ -166,14 +165,10 @@ impl RustASRModel {
             2,
             1,
         );
-        let mut s2 = pw_conv2d(
-            &dw2,
-            c.stem_ch,
-            t2 * f2,
-            w.f32("stem.pw2.weight")?,
-            Some(w.f32("stem.pw2.bias")?),
-            c.stem_ch,
-        );
+        let pw2_bias = w.f32("stem.pw2.bias")?;
+        let mut s2 = w.with_f32("stem.pw2.weight", |m| {
+            pw_conv2d(&dw2, c.stem_ch, t2 * f2, m, Some(pw2_bias), c.stem_ch)
+        })?;
         group_norm_2d(
             &mut s2,
             c.stem_ch,
@@ -187,16 +182,12 @@ impl RustASRModel {
             *v = silu(*v);
         }
         let stem_se_h = (c.se_hidden / 2).max(8);
-        se2d_inplace(
-            &mut s2,
-            c.stem_ch,
-            t2 * f2,
-            w.f32("stem.se.fc1.weight")?,
-            w.f32("stem.se.fc1.bias")?,
-            stem_se_h,
-            w.f32("stem.se.fc2.weight")?,
-            w.f32("stem.se.fc2.bias")?,
-        );
+        let (se1_b, se2_b) = (w.f32("stem.se.fc1.bias")?, w.f32("stem.se.fc2.bias")?);
+        w.with_f32("stem.se.fc1.weight", |m1| {
+            w.with_f32("stem.se.fc2.weight", |m2| {
+                se2d_inplace(&mut s2, c.stem_ch, t2 * f2, m1, se1_b, stem_se_h, m2, se2_b);
+            })
+        })??;
 
         // Permute [C, T2, F2] -> [T2, C * F2]
         let flat_dim = c.stem_ch * f2;
@@ -208,14 +199,10 @@ impl RustASRModel {
                 flat[dst..dst + f2].copy_from_slice(&s2[src..src + f2]);
             }
         }
-        let mut h = linear_rows(
-            &flat,
-            t2,
-            w.f32("stem.out_proj.weight")?,
-            Some(w.f32("stem.out_proj.bias")?),
-            flat_dim,
-            c.d_model,
-        );
+        let out_proj_b = w.f32("stem.out_proj.bias")?;
+        let mut h = w.with_f32("stem.out_proj.weight", |m| {
+            linear_rows(&flat, t2, m, Some(out_proj_b), flat_dim, c.d_model)
+        })?;
         rms_norm_rows(&mut h, t2, c.d_model, w.f32("stem.out_norm.weight")?, c.norm_eps);
 
         let anchor = h.clone();
@@ -241,11 +228,12 @@ impl RustASRModel {
                 d,
                 c.n_heads,
                 c.rope_base,
-                w.f32(&format!("{pfx}.mhsa.w_q.weight"))?,
-                w.f32(&format!("{pfx}.mhsa.w_k.weight"))?,
-                w.f32(&format!("{pfx}.mhsa.w_v.weight"))?,
-                w.f32(&format!("{pfx}.mhsa.w_o.weight"))?,
-            );
+                w,
+                &format!("{pfx}.mhsa.w_q.weight"),
+                &format!("{pfx}.mhsa.w_k.weight"),
+                &format!("{pfx}.mhsa.w_v.weight"),
+                &format!("{pfx}.mhsa.w_o.weight"),
+            )?;
             for i in 0..h.len() {
                 h[i] += att_out[i];
             }
@@ -260,14 +248,10 @@ impl RustASRModel {
                     cv_dt[ch * t2 + ti] = u_cv[ti * d + ch];
                 }
             }
-            let pw1 = conv1d_pointwise_sgemm(
-                &cv_dt,
-                d,
-                t2,
-                w.f32(&format!("{pfx}.conv.pw1.weight"))?,
-                Some(w.f32(&format!("{pfx}.conv.pw1.bias"))?),
-                2 * d,
-            );
+            let pw1_b = w.f32(&format!("{pfx}.conv.pw1.bias"))?;
+            let pw1 = w.with_f32(&format!("{pfx}.conv.pw1.weight"), |m| {
+                conv1d_pointwise_sgemm(&cv_dt, d, t2, m, Some(pw1_b), 2 * d)
+            })?;
             let (glu_out, _) = glu(&pw1, 2 * d, t2);
             let dil = dilations[l % dilations.len()];
             let pad = dil * (c.conv_kernel - 1) / 2;
@@ -295,24 +279,19 @@ impl RustASRModel {
                     se_in[ch * t2 + ti] = silu(dw_td[ti * d + ch]);
                 }
             }
-            se1d_biased(
-                &mut se_in,
-                d,
-                t2,
-                w.f32(&format!("{pfx}.conv.se.fc1.weight"))?,
+            let (se1_b, se2_b) = (
                 w.f32(&format!("{pfx}.conv.se.fc1.bias"))?,
-                c.se_hidden,
-                w.f32(&format!("{pfx}.conv.se.fc2.weight"))?,
                 w.f32(&format!("{pfx}.conv.se.fc2.bias"))?,
             );
-            let pw2 = conv1d_pointwise_sgemm(
-                &se_in,
-                d,
-                t2,
-                w.f32(&format!("{pfx}.conv.pw2.weight"))?,
-                Some(w.f32(&format!("{pfx}.conv.pw2.bias"))?),
-                d,
-            );
+            w.with_f32(&format!("{pfx}.conv.se.fc1.weight"), |m1| {
+                w.with_f32(&format!("{pfx}.conv.se.fc2.weight"), |m2| {
+                    se1d_biased(&mut se_in, d, t2, m1, se1_b, c.se_hidden, m2, se2_b);
+                })
+            })??;
+            let pw2_b = w.f32(&format!("{pfx}.conv.pw2.bias"))?;
+            let pw2 = w.with_f32(&format!("{pfx}.conv.pw2.weight"), |m| {
+                conv1d_pointwise_sgemm(&se_in, d, t2, m, Some(pw2_b), d)
+            })?;
             for ti in 0..t2 {
                 for ch in 0..d {
                     h[ti * d + ch] += pw2[ch * t2 + ti];
@@ -340,14 +319,9 @@ impl RustASRModel {
                 let inter_logits = self.run_head(&h, t2)?;
                 let probs = softmax_rows(&inter_logits, t2, c.vocab_size);
                 let expected_emb = matmul_nn(&probs, &self.proto_norm, t2, c.vocab_size, c.bottleneck_dim);
-                let back = linear_rows(
-                    &expected_emb,
-                    t2,
-                    w.f32(&format!("inter_projs.{l}.weight"))?,
-                    None,
-                    c.bottleneck_dim,
-                    d,
-                );
+                let back = w.with_f32(&format!("inter_projs.{l}.weight"), |m| {
+                    linear_rows(&expected_emb, t2, m, None, c.bottleneck_dim, d)
+                })?;
                 for i in 0..h.len() {
                     h[i] += back[i];
                 }
@@ -409,5 +383,33 @@ impl RustASRModel {
         let dur_sec = pcm.len() as f64 / 16000.0;
         let (text, ids) = self.transcribe_pcm(&pcm, use_vad, beam_width, None, 0.0)?;
         Ok((text, ids, dur_sec))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed_weights_forward_bitwise_matches_f32_reference() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../android/app/src/main/assets/asr/small_spd");
+        let cfg_bytes = std::fs::read(dir.join("config.bin")).expect("config");
+        let st_bytes = std::fs::read(dir.join("model.safetensors")).expect("weights");
+        let cfg = Config::from_bytes(&cfg_bytes).expect("parse cfg");
+
+        let ref_w = Weights::from_bytes(st_bytes.clone()).expect("load ref w").build_f32_reference();
+        let ref_model = RustASRModel::new(cfg.clone(), ref_w, None).expect("ref model");
+
+        let packed_model = RustASRModel::from_bytes(&cfg_bytes, st_bytes, None).expect("packed model");
+        let t_in = 48;
+        let feats: Vec<f32> = (0..t_in * packed_model.cfg.in_mels)
+            .map(|i| ((i * 37 % 101) as f32 / 50.0 - 1.0) * 0.5)
+            .collect();
+        let (l_ref, t_ref) = ref_model.forward_features(&feats, t_in).expect("ref forward");
+        let (l_pk, t_pk) = packed_model.forward_features(&feats, t_in).expect("packed forward");
+        assert_eq!((t_ref, l_ref), (t_pk, l_pk), "forward logits differ from F32 reference");
+        assert!(packed_model.weights.scratch_pool_bytes() <= 4 * 1024 * 1024,
+            "scratch pool too large: {}", packed_model.weights.scratch_pool_bytes());
     }
 }

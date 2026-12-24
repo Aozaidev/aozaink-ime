@@ -16,6 +16,7 @@ pub use engine::{ImeEngine, ImeMode, ImeState};
 pub use handwriting::HandwritingBackend;
 
 #[cfg(target_os = "android")]
+#[allow(non_snake_case)]
 pub(crate) mod android_jni {
     use std::sync::Mutex;
 
@@ -510,12 +511,10 @@ pub(crate) mod android_jni {
         ptr: jlong,
         data: JByteArray<'local>,
     ) -> jboolean {
-        let Ok(mut bytes) = env.convert_byte_array(&data) else {
+        let Ok(bytes) = env.convert_byte_array(&data) else {
             return 0;
         };
-        let ok = load_binary_dict_bytes(ptr, &bytes);
-        crate::pack_crypto::zeroize(&mut bytes);
-        if ok { 1 } else { 0 }
+        if load_binary_dict_bytes(ptr, &bytes) { 1 } else { 0 }
     }
 
     pub(crate) extern "system" fn jni_fn_nativeUnloadHandwriting<'local>(

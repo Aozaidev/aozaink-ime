@@ -396,15 +396,16 @@ pub fn rope_mhsa(
     d: usize,
     n_heads: usize,
     rope_base: f32,
-    wq: &[f32],
-    wk: &[f32],
-    wv: &[f32],
-    wo: &[f32],
-) -> Vec<f32> {
+    weights: &crate::safetensors::Weights,
+    wq_name: &str,
+    wk_name: &str,
+    wv_name: &str,
+    wo_name: &str,
+) -> Result<Vec<f32>, String> {
     let head_dim = d / n_heads;
-    let mut q = linear_rows(u, t, wq, None, d, d);
-    let mut k = linear_rows(u, t, wk, None, d, d);
-    let v = linear_rows(u, t, wv, None, d, d);
+    let mut q = weights.with_f32(wq_name, |wq| linear_rows(u, t, wq, None, d, d))?;
+    let mut k = weights.with_f32(wk_name, |wk| linear_rows(u, t, wk, None, d, d))?;
+    let v = weights.with_f32(wv_name, |wv| linear_rows(u, t, wv, None, d, d))?;
     apply_rope_inplace(&mut q, &mut k, t, n_heads, head_dim, rope_base);
 
     let scale = 1.0 / (head_dim as f32).sqrt();
@@ -458,7 +459,7 @@ pub fn rope_mhsa(
         }
     }
 
-    linear_rows(&ctx, t, wo, None, d, d)
+    Ok(weights.with_f32(wo_name, |wo| linear_rows(&ctx, t, wo, None, d, d))?)
 }
 
 pub fn softmax_inplace(a: &mut [f32]) {

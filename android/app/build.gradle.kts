@@ -23,8 +23,8 @@ android {
         applicationId = "com.rustime"
         minSdk = 26
         targetSdk = 36
-        versionCode = 69
-        versionName = "0.5.38"
+        versionCode = 70
+        versionName = "0.5.39"
     }
 
     signingConfigs {

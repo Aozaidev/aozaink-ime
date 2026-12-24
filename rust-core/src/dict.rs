@@ -1,4 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::ops::Range;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use crate::assoc::{
     compute_app_unigram_boost, compute_dynamic_bigram_boost, compute_dynamic_trigram_boost,
@@ -14,6 +16,7 @@ const BINARY_MAGIC: &[u8; 4] = b"RDIC";
 const BINARY_VERSION: u32 = 2;
 const HEADER_SIZE: usize = 52;
 
+#[repr(C)]
 #[derive(Debug, Clone, Copy)]
 struct FlatEntry {
     word_off: u32,
@@ -23,6 +26,7 @@ struct FlatEntry {
     freq: u32,
 }
 
+#[repr(C)]
 #[derive(Debug, Clone, Copy)]
 struct KeySlice {
     key_off: u32,
@@ -31,6 +35,7 @@ struct KeySlice {
     post_len: u32,
 }
 
+#[repr(C)]
 #[derive(Debug, Clone, Copy)]
 struct WordFreqKey {
     word_off: u32,
@@ -71,19 +76,20 @@ struct UserShortcut {
 }
 
 pub struct ImeDict {
-    str_pool: Vec<u8>,
-    key_pool: Vec<u8>,
-    entries: Vec<FlatEntry>,
-    t9_keys: Vec<KeySlice>,
-    t9_postings: Vec<u32>,
-    jp_keys: Vec<KeySlice>,
-    jp_postings: Vec<u32>,
-    py_keys: Vec<KeySlice>,
-    py_postings: Vec<u32>,
-    word_keys: Vec<WordFreqKey>,
-    bigram_offsets: Vec<u32>,
-    bigram_next: Vec<u32>,
-    bigram_log10_q: Vec<i16>,
+    buf: Arc<Vec<u8>>,
+    str_pool_r: Range<usize>,
+    key_pool_r: Range<usize>,
+    entries_r: Range<usize>,
+    t9_keys_r: Range<usize>,
+    t9_postings_r: Range<usize>,
+    jp_keys_r: Range<usize>,
+    jp_postings_r: Range<usize>,
+    py_keys_r: Range<usize>,
+    py_postings_r: Range<usize>,
+    word_keys_r: Range<usize>,
+    bigram_offsets_r: Range<usize>,
+    bigram_next_r: Range<usize>,
+    bigram_log10_q_r: Range<usize>,
     is_log_prob_scale: bool,
     user_tick: u64,
     smart_memory_enabled: bool,
@@ -101,13 +107,57 @@ pub struct ImeDict {
     domain_t9_index: HashMap<String, Vec<(String, String, u32)>>,
 }
 
+static SHARED_BIN_BUFS: OnceLock<Mutex<Vec<Weak<Vec<u8>>>>> = OnceLock::new();
+
+fn intern_binary_buf(data: &[u8]) -> (Arc<Vec<u8>>, usize) {
+    let entries_off = HEADER_SIZE
+        + u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize
+        + u32::from_le_bytes(data[16..20].try_into().unwrap()) as usize;
+    let shift = (4 - (entries_off % 4)) % 4;
+    let slot = SHARED_BIN_BUFS.get_or_init(|| Mutex::new(Vec::new()));
+    let mut list = slot.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|w| w.strong_count() > 0);
+    for w in list.iter() {
+        if let Some(arc) = w.upgrade() {
+            if arc.len() == data.len() + shift && arc[shift..] == *data {
+                return (arc, shift);
+            }
+        }
+    }
+    let mut buf = vec![0u8; shift + data.len()];
+    buf[shift..].copy_from_slice(data);
+    let arc = Arc::new(buf);
+    list.push(Arc::downgrade(&arc));
+    (arc, shift)
+}
+
+#[inline]
+fn view_le<'a, T>(buf: &'a [u8], r: &Range<usize>) -> &'a [T] {
+    let (pre, body, post) = unsafe { buf[r.clone()].align_to::<T>() };
+    debug_assert!(pre.is_empty() && post.is_empty());
+    body
+}
+
 impl ImeDict {
+    #[inline] fn str_pool(&self) -> &[u8] { &self.buf[self.str_pool_r.clone()] }
+    #[inline] fn key_pool(&self) -> &[u8] { &self.buf[self.key_pool_r.clone()] }
+    #[inline] fn entries(&self) -> &[FlatEntry] { view_le(&self.buf, &self.entries_r) }
+    #[inline] fn t9_keys(&self) -> &[KeySlice] { view_le(&self.buf, &self.t9_keys_r) }
+    #[inline] fn t9_postings(&self) -> &[u32] { view_le(&self.buf, &self.t9_postings_r) }
+    #[inline] fn jp_keys(&self) -> &[KeySlice] { view_le(&self.buf, &self.jp_keys_r) }
+    #[inline] fn jp_postings(&self) -> &[u32] { view_le(&self.buf, &self.jp_postings_r) }
+    #[inline] fn py_keys(&self) -> &[KeySlice] { view_le(&self.buf, &self.py_keys_r) }
+    #[inline] fn py_postings(&self) -> &[u32] { view_le(&self.buf, &self.py_postings_r) }
+    #[inline] fn word_keys(&self) -> &[WordFreqKey] { view_le(&self.buf, &self.word_keys_r) }
+    #[inline] fn bigram_offsets(&self) -> &[u32] { view_le(&self.buf, &self.bigram_offsets_r) }
+    #[inline] fn bigram_next(&self) -> &[u32] { view_le(&self.buf, &self.bigram_next_r) }
+    #[inline] fn bigram_log10_q(&self) -> &[i16] { view_le(&self.buf, &self.bigram_log10_q_r) }
     pub fn new_embedded() -> Self {
         Self::from_tsv(EMBEDDED_DICT)
     }
 
     pub fn entry_count(&self) -> usize {
-        self.entries.len()
+        self.entries().len()
     }
 
     pub fn set_fuzzy_pinyin(&mut self, enabled: bool) {
@@ -192,32 +242,32 @@ impl ImeDict {
 
     #[inline]
     fn entry_word(&self, idx: usize) -> &str {
-        let e = &self.entries[idx];
+        let e = &self.entries()[idx];
         let s = e.word_off as usize;
         let end = s + (e.word_len as usize);
-        std::str::from_utf8(&self.str_pool[s..end]).unwrap_or("")
+        std::str::from_utf8(&self.str_pool()[s..end]).unwrap_or("")
     }
 
     #[inline]
     fn entry_pinyin(&self, idx: usize) -> &str {
-        let e = &self.entries[idx];
+        let e = &self.entries()[idx];
         let s = e.py_off as usize;
         let end = s + (e.py_len as usize);
-        std::str::from_utf8(&self.str_pool[s..end]).unwrap_or("")
+        std::str::from_utf8(&self.str_pool()[s..end]).unwrap_or("")
     }
 
     #[inline]
     fn key_bytes(&self, k: &KeySlice) -> &[u8] {
         let s = k.key_off as usize;
         let e = s + (k.key_len as usize);
-        &self.key_pool[s..e]
+        &self.key_pool()[s..e]
     }
 
     #[inline]
     fn word_key_bytes(&self, wk: &WordFreqKey) -> &[u8] {
         let s = wk.word_off as usize;
         let e = s + (wk.word_len as usize);
-        &self.str_pool[s..e]
+        &self.str_pool()[s..e]
     }
 
     pub fn from_binary(data: &[u8]) -> Result<Self, String> {
@@ -229,9 +279,6 @@ impl ImeDict {
         }
         let read_u32 = |off: usize| -> u32 {
             u32::from_le_bytes(data[off..off + 4].try_into().unwrap())
-        };
-        let read_u16 = |off: usize| -> u16 {
-            u16::from_le_bytes(data[off..off + 2].try_into().unwrap())
         };
 
         let version = read_u32(4);
@@ -254,17 +301,17 @@ impl ImeDict {
         let expected_size = HEADER_SIZE
             .checked_add(str_pool_len)
             .and_then(|v| v.checked_add(key_pool_len))
-            .and_then(|v| v.checked_add(num_entries * 16))
-            .and_then(|v| v.checked_add(num_t9_keys * 16))
-            .and_then(|v| v.checked_add(num_t9_posts * 4))
-            .and_then(|v| v.checked_add(num_jp_keys * 16))
-            .and_then(|v| v.checked_add(num_jp_posts * 4))
-            .and_then(|v| v.checked_add(num_py_keys * 16))
-            .and_then(|v| v.checked_add(num_py_posts * 4))
-            .and_then(|v| v.checked_add(num_word_keys * 12))
-            .and_then(|v| v.checked_add((num_word_keys + 1) * 4))
-            .and_then(|v| v.checked_add(num_bigrams * 4))
-            .and_then(|v| v.checked_add(num_bigrams * 2))
+            .and_then(|v| v.checked_add(num_entries.checked_mul(16)?))
+            .and_then(|v| v.checked_add(num_t9_keys.checked_mul(16)?))
+            .and_then(|v| v.checked_add(num_t9_posts.checked_mul(4)?))
+            .and_then(|v| v.checked_add(num_jp_keys.checked_mul(16)?))
+            .and_then(|v| v.checked_add(num_jp_posts.checked_mul(4)?))
+            .and_then(|v| v.checked_add(num_py_keys.checked_mul(16)?))
+            .and_then(|v| v.checked_add(num_py_posts.checked_mul(4)?))
+            .and_then(|v| v.checked_add(num_word_keys.checked_mul(12)?))
+            .and_then(|v| v.checked_add((num_word_keys + 1).checked_mul(4)?))
+            .and_then(|v| v.checked_add(num_bigrams.checked_mul(4)?))
+            .and_then(|v| v.checked_add(num_bigrams.checked_mul(2)?))
             .ok_or_else(|| "RDIC: size overflow".to_string())?;
 
         if data.len() < expected_size {
@@ -275,136 +322,115 @@ impl ImeDict {
             ));
         }
 
+        let read_u16 = |off: usize| -> u16 {
+            u16::from_le_bytes(data[off..off + 2].try_into().unwrap())
+        };
         let mut cursor = HEADER_SIZE;
-        let str_pool = data[cursor..cursor + str_pool_len].to_vec();
         cursor += str_pool_len;
-
-        let key_pool = data[cursor..cursor + key_pool_len].to_vec();
         cursor += key_pool_len;
 
-        let mut entries = Vec::with_capacity(num_entries);
         for _ in 0..num_entries {
-            let word_off = read_u32(cursor);
-            let py_off = read_u32(cursor + 4);
-            let word_len = read_u16(cursor + 8);
-            let py_len = read_u16(cursor + 10);
-            let freq = read_u32(cursor + 12);
-            if (word_off as usize) + (word_len as usize) > str_pool_len
-                || (py_off as usize) + (py_len as usize) > str_pool_len
-            {
+            let word_off = read_u32(cursor) as usize;
+            let py_off = read_u32(cursor + 4) as usize;
+            let wlen = read_u16(cursor + 8) as usize;
+            let plen = read_u16(cursor + 10) as usize;
+            if word_off + wlen > str_pool_len || py_off + plen > str_pool_len {
                 return Err("RDIC: entry string offset out of bounds".into());
             }
-            entries.push(FlatEntry {
-                word_off,
-                py_off,
-                word_len,
-                py_len,
-                freq,
-            });
             cursor += 16;
         }
 
-        let parse_key_table =
-            |cur: &mut usize, n_keys: usize, max_post: usize| -> Result<Vec<KeySlice>, String> {
-                let mut out = Vec::with_capacity(n_keys);
-                for _ in 0..n_keys {
-                    let key_off = read_u32(*cur);
-                    let key_len = read_u32(*cur + 4);
-                    let post_start = read_u32(*cur + 8);
-                    let post_len = read_u32(*cur + 12);
-                    if (key_off as usize) + (key_len as usize) > key_pool_len
-                        || (post_start as usize) + (post_len as usize) > max_post
-                    {
-                        return Err("RDIC: key slice out of bounds".into());
-                    }
-                    out.push(KeySlice {
-                        key_off,
-                        key_len,
-                        post_start,
-                        post_len,
-                    });
-                    *cur += 16;
+        let validate_key_table = |cur: &mut usize, n_keys: usize, max_post: usize| -> Result<(), String> {
+            for _ in 0..n_keys {
+                let key_off = read_u32(*cur) as usize;
+                let key_len = read_u32(*cur + 4) as usize;
+                let post_start = read_u32(*cur + 8) as usize;
+                let post_len = read_u32(*cur + 12) as usize;
+                if key_off + key_len > key_pool_len || post_start + post_len > max_post {
+                    return Err("RDIC: key slice out of bounds".into());
                 }
-                Ok(out)
-            };
-
-        let parse_postings = |cur: &mut usize, n_posts: usize| -> Result<Vec<u32>, String> {
-            let mut out = Vec::with_capacity(n_posts);
+                *cur += 16;
+            }
+            Ok(())
+        };
+        let validate_postings = |cur: &mut usize, n_posts: usize| -> Result<(), String> {
             for _ in 0..n_posts {
-                let id = read_u32(*cur);
-                if (id as usize) >= num_entries {
+                let id = read_u32(*cur) as usize;
+                if id >= num_entries {
                     return Err("RDIC: posting entry id out of bounds".into());
                 }
-                out.push(id);
                 *cur += 4;
             }
-            Ok(out)
+            Ok(())
         };
 
-        let t9_keys = parse_key_table(&mut cursor, num_t9_keys, num_t9_posts)?;
-        let t9_postings = parse_postings(&mut cursor, num_t9_posts)?;
-        let jp_keys = parse_key_table(&mut cursor, num_jp_keys, num_jp_posts)?;
-        let jp_postings = parse_postings(&mut cursor, num_jp_posts)?;
-        let py_keys = parse_key_table(&mut cursor, num_py_keys, num_py_posts)?;
-        let py_postings = parse_postings(&mut cursor, num_py_posts)?;
+        validate_key_table(&mut cursor, num_t9_keys, num_t9_posts)?;
+        validate_postings(&mut cursor, num_t9_posts)?;
+        validate_key_table(&mut cursor, num_jp_keys, num_jp_posts)?;
+        validate_postings(&mut cursor, num_jp_posts)?;
+        validate_key_table(&mut cursor, num_py_keys, num_py_posts)?;
+        validate_postings(&mut cursor, num_py_posts)?;
 
-        let mut word_keys = Vec::with_capacity(num_word_keys);
         for _ in 0..num_word_keys {
-            let word_off = read_u32(cursor);
-            let word_len = read_u32(cursor + 4);
-            let max_freq = read_u32(cursor + 8);
-            if (word_off as usize) + (word_len as usize) > str_pool_len {
+            let word_off = read_u32(cursor) as usize;
+            let word_len = read_u32(cursor + 4) as usize;
+            if word_off + word_len > str_pool_len {
                 return Err("RDIC: word key out of bounds".into());
             }
-            word_keys.push(WordFreqKey {
-                word_off,
-                word_len,
-                max_freq,
-            });
             cursor += 12;
         }
 
-        let mut bigram_offsets = Vec::with_capacity(num_word_keys + 1);
         for _ in 0..=num_word_keys {
-            let off = read_u32(cursor);
-            if (off as usize) > num_bigrams {
+            let off = read_u32(cursor) as usize;
+            if off > num_bigrams {
                 return Err("RDIC: bigram offset out of bounds".into());
             }
-            bigram_offsets.push(off);
             cursor += 4;
         }
-
-        let mut bigram_next = Vec::with_capacity(num_bigrams);
         for _ in 0..num_bigrams {
-            let nxt = read_u32(cursor);
-            if (nxt as usize) >= num_word_keys {
+            let nxt = read_u32(cursor) as usize;
+            if nxt >= num_word_keys {
                 return Err("RDIC: bigram next word id out of bounds".into());
             }
-            bigram_next.push(nxt);
             cursor += 4;
         }
 
-        let mut bigram_log10_q = Vec::with_capacity(num_bigrams);
-        for _ in 0..num_bigrams {
-            let q = i16::from_le_bytes(data[cursor..cursor + 2].try_into().unwrap());
-            bigram_log10_q.push(q);
-            cursor += 2;
-        }
+        let (buf, shift) = intern_binary_buf(data);
+        let mut c = shift + HEADER_SIZE;
+        let mut take = |len: usize| -> Range<usize> {
+            let r = c..c + len;
+            c += len;
+            r
+        };
+        let str_pool_r = take(str_pool_len);
+        let key_pool_r = take(key_pool_len);
+        let entries_r = take(num_entries * 16);
+        let t9_keys_r = take(num_t9_keys * 16);
+        let t9_postings_r = take(num_t9_posts * 4);
+        let jp_keys_r = take(num_jp_keys * 16);
+        let jp_postings_r = take(num_jp_posts * 4);
+        let py_keys_r = take(num_py_keys * 16);
+        let py_postings_r = take(num_py_posts * 4);
+        let word_keys_r = take(num_word_keys * 12);
+        let bigram_offsets_r = take((num_word_keys + 1) * 4);
+        let bigram_next_r = take(num_bigrams * 4);
+        let bigram_log10_q_r = take(num_bigrams * 2);
 
         Ok(Self {
-            str_pool,
-            key_pool,
-            entries,
-            t9_keys,
-            t9_postings,
-            jp_keys,
-            jp_postings,
-            py_keys,
-            py_postings,
-            word_keys,
-            bigram_offsets,
-            bigram_next,
-            bigram_log10_q,
+            buf,
+            str_pool_r,
+            key_pool_r,
+            entries_r,
+            t9_keys_r,
+            t9_postings_r,
+            jp_keys_r,
+            jp_postings_r,
+            py_keys_r,
+            py_postings_r,
+            word_keys_r,
+            bigram_offsets_r,
+            bigram_next_r,
+            bigram_log10_q_r,
             is_log_prob_scale: true,
             user_tick: 0,
             smart_memory_enabled: false,
@@ -582,20 +608,64 @@ impl ImeDict {
             });
         }
 
+        let mut buf: Vec<u8> = Vec::new();
+        let align4 = |b: &mut Vec<u8>| { while b.len() % 4 != 0 { b.push(0); } };
+        let str_pool_r = { align4(&mut buf); let s = buf.len(); buf.extend_from_slice(&str_pool); s..buf.len() };
+        let key_pool_r = { align4(&mut buf); let s = buf.len(); buf.extend_from_slice(&key_pool); s..buf.len() };
+        let entries_r = {
+            align4(&mut buf);
+            let s = buf.len();
+            for e in &entries {
+                buf.extend_from_slice(&e.word_off.to_le_bytes());
+                buf.extend_from_slice(&e.py_off.to_le_bytes());
+                buf.extend_from_slice(&e.word_len.to_le_bytes());
+                buf.extend_from_slice(&e.py_len.to_le_bytes());
+                buf.extend_from_slice(&e.freq.to_le_bytes());
+            }
+            s..buf.len()
+        };
+        let pack_keys = |b: &mut Vec<u8>, v: &[KeySlice]| -> Range<usize> {
+            align4(b);
+            let s = b.len();
+            for k in v {
+                b.extend_from_slice(&k.key_off.to_le_bytes());
+                b.extend_from_slice(&k.key_len.to_le_bytes());
+                b.extend_from_slice(&k.post_start.to_le_bytes());
+                b.extend_from_slice(&k.post_len.to_le_bytes());
+            }
+            s..b.len()
+        };
+        let pack_u32 = |b: &mut Vec<u8>, v: &[u32]| -> Range<usize> {
+            align4(b);
+            let s = b.len();
+            for &x in v { b.extend_from_slice(&x.to_le_bytes()); }
+            s..b.len()
+        };
+        let t9_keys_r = pack_keys(&mut buf, &t9_keys);
+        let t9_postings_r = pack_u32(&mut buf, &t9_postings);
+        let jp_keys_r = pack_keys(&mut buf, &jp_keys);
+        let jp_postings_r = pack_u32(&mut buf, &jp_postings);
+        let py_keys_r = pack_keys(&mut buf, &py_keys);
+        let py_postings_r = pack_u32(&mut buf, &py_postings);
+        let mut wk_flat: Vec<u32> = Vec::with_capacity(word_keys.len() * 3);
+        for wk in &word_keys { wk_flat.extend_from_slice(&[wk.word_off, wk.word_len, wk.max_freq]); }
+        let word_keys_r = pack_u32(&mut buf, &wk_flat);
+
         Self {
-            str_pool,
-            key_pool,
-            entries,
-            t9_keys,
-            t9_postings,
-            jp_keys,
-            jp_postings,
-            py_keys,
-            py_postings,
-            word_keys,
-            bigram_offsets: Vec::new(),
-            bigram_next: Vec::new(),
-            bigram_log10_q: Vec::new(),
+            buf: Arc::new(buf),
+            str_pool_r,
+            key_pool_r,
+            entries_r,
+            t9_keys_r,
+            t9_postings_r,
+            jp_keys_r,
+            jp_postings_r,
+            py_keys_r,
+            py_postings_r,
+            word_keys_r,
+            bigram_offsets_r: 0..0,
+            bigram_next_r: 0..0,
+            bigram_log10_q_r: 0..0,
             is_log_prob_scale: false,
             user_tick: 0,
             smart_memory_enabled: false,
@@ -616,7 +686,7 @@ impl ImeDict {
 
     #[inline]
     fn word_by_id(&self, id: u32) -> &str {
-        let Some(wk) = self.word_keys.get(id as usize) else {
+        let Some(wk) = self.word_keys().get(id as usize) else {
             return "";
         };
         std::str::from_utf8(self.word_key_bytes(wk)).unwrap_or("")
@@ -624,7 +694,7 @@ impl ImeDict {
 
     pub fn word_id(&self, word: &str) -> Option<u32> {
         let target = word.as_bytes();
-        self.word_keys
+        self.word_keys()
             .binary_search_by(|wk| self.word_key_bytes(wk).cmp(target))
             .ok()
             .map(|pos| pos as u32)
@@ -632,18 +702,18 @@ impl ImeDict {
 
     pub fn bigram_log10(&self, prev_id: u32, next_id: u32) -> Option<f64> {
         let pid = prev_id as usize;
-        if pid + 1 >= self.bigram_offsets.len() {
+        if pid + 1 >= self.bigram_offsets().len() {
             return None;
         }
-        let start = self.bigram_offsets[pid] as usize;
-        let end = self.bigram_offsets[pid + 1] as usize;
-        if start >= end || end > self.bigram_next.len() {
+        let start = self.bigram_offsets()[pid] as usize;
+        let end = self.bigram_offsets()[pid + 1] as usize;
+        if start >= end || end > self.bigram_next().len() {
             return None;
         }
-        self.bigram_next[start..end]
+        self.bigram_next()[start..end]
             .binary_search(&next_id)
             .ok()
-            .map(|rel| (self.bigram_log10_q[start + rel] as f64) / 1000.0)
+            .map(|rel| (self.bigram_log10_q()[start + rel] as f64) / 1000.0)
     }
 
     #[inline]
@@ -653,7 +723,7 @@ impl ImeDict {
 
     pub fn word_score_for_lm(&self, word: &str) -> Option<u32> {
         let id = self.word_id(word)?;
-        let base = self.word_keys.get(id as usize)?.max_freq;
+        let base = self.word_keys().get(id as usize)?.max_freq;
         let boost = self
             .user_unigrams
             .get(word)
@@ -703,21 +773,21 @@ impl ImeDict {
             return Vec::new();
         };
         let pid_idx = pid as usize;
-        if pid_idx + 1 >= self.bigram_offsets.len() {
+        if pid_idx + 1 >= self.bigram_offsets().len() {
             return Vec::new();
         }
-        let start = self.bigram_offsets[pid_idx] as usize;
-        let end = self.bigram_offsets[pid_idx + 1] as usize;
-        if start >= end || end > self.bigram_next.len() {
+        let start = self.bigram_offsets()[pid_idx] as usize;
+        let end = self.bigram_offsets()[pid_idx + 1] as usize;
+        if start >= end || end > self.bigram_next().len() {
             return Vec::new();
         }
         let mut items: Vec<(String, i16)> = (start..end)
             .filter_map(|idx| {
-                let w = self.word_by_id(self.bigram_next[idx]);
+                let w = self.word_by_id(self.bigram_next()[idx]);
                 if w.is_empty() || is_punctuation_only(w) {
                     None
                 } else {
-                    Some((w.to_string(), self.bigram_log10_q[idx]))
+                    Some((w.to_string(), self.bigram_log10_q()[idx]))
                 }
             })
             .collect();
@@ -728,10 +798,10 @@ impl ImeDict {
 
     pub fn word_freq(&self, word: &str) -> Option<u32> {
         let target = word.as_bytes();
-        self.word_keys
+        self.word_keys()
             .binary_search_by(|wk| self.word_key_bytes(wk).cmp(target))
             .ok()
-            .map(|pos| self.word_keys[pos].max_freq)
+            .map(|pos| self.word_keys()[pos].max_freq)
     }
 
     pub fn set_smart_memory(&mut self, enabled: bool) {
@@ -1078,10 +1148,10 @@ impl ImeDict {
         }
         let pref = prefix_word.as_bytes();
         let start = self
-            .word_keys
+            .word_keys()
             .partition_point(|wk| self.word_key_bytes(wk) < pref);
         let mut ranked: Vec<(String, u32, usize)> = Vec::new();
-        for wk in &self.word_keys[start..] {
+        for wk in &self.word_keys()[start..] {
             let wb = self.word_key_bytes(wk);
             if !wb.starts_with(pref) {
                 break;
@@ -1139,7 +1209,7 @@ impl ImeDict {
 
     #[inline]
     fn effective_score_idx(&self, idx: usize) -> u32 {
-        let base = self.entries[idx].freq;
+        let base = self.entries()[idx].freq;
         let word = self.entry_word(idx);
         let boost = self
             .user_unigrams
@@ -1188,7 +1258,7 @@ impl ImeDict {
     /// Chinese 26-key Swype `LexiconTrie` construction (zero extra asset bytes).
     pub fn export_pinyin_swype_lexicon(&self) -> Vec<(String, f32)> {
         let mut py_max: HashMap<String, u32> = HashMap::new();
-        for i in 0..self.entries.len() {
+        for i in 0..self.entries().len() {
             let raw_py = self.entry_pinyin(i);
             if raw_py.is_empty() {
                 continue;
@@ -1197,7 +1267,7 @@ impl ImeDict {
             if py.is_empty() || !py.bytes().all(|b| b.is_ascii_lowercase()) {
                 continue;
             }
-            let freq = self.entries[i].freq;
+            let freq = self.entries()[i].freq;
             let slot = py_max.entry(py).or_insert(0);
             if freq > *slot {
                 *slot = freq;
@@ -1595,7 +1665,7 @@ impl ImeDict {
         // and non-single-syllable full-pinyin + Viterbi sentences beat 4-char jianpin idioms.
         let mut tier1_full: Vec<(u64, usize, u32, bool, i64, u32)> = Vec::new();
         let mut tier1_ids: HashSet<usize> = HashSet::new();
-        for &id in self.lookup_postings(&self.t9_keys, &self.t9_postings, clean_digits.as_bytes())
+        for &id in self.lookup_postings(self.t9_keys(), self.t9_postings(), clean_digits.as_bytes())
         {
             let i = id as usize;
             let py = self.entry_pinyin(i);
@@ -1608,7 +1678,7 @@ impl ImeDict {
                     prev2_word,
                     prev_ctx,
                     self.entry_word(i),
-                    self.entries[i].freq,
+                    self.entries()[i].freq,
                 );
                 let bonus: u64 = if is_single_syllable {
                     if py.contains(' ') {
@@ -1630,7 +1700,7 @@ impl ImeDict {
         {
             for variant in expand_fuzzy_t9_variants(&clean_digits, 16) {
                 for &id in
-                    self.lookup_postings(&self.t9_keys, &self.t9_postings, variant.as_bytes())
+                    self.lookup_postings(self.t9_keys(), self.t9_postings(), variant.as_bytes())
                         .iter()
                         .take(24)
                 {
@@ -1645,7 +1715,7 @@ impl ImeDict {
                             prev2_word,
                             prev_ctx,
                             self.entry_word(i),
-                            self.entries[i].freq,
+                            self.entries()[i].freq,
                         );
                         let bonus: u64 = if is_single_syllable {
                             0
@@ -1664,7 +1734,7 @@ impl ImeDict {
         let mut jp_tier1: Vec<(u64, usize, u32)> = Vec::new();
         if clean_digits.len() >= 2 {
             for &id in
-                self.lookup_postings(&self.jp_keys, &self.jp_postings, clean_digits.as_bytes())
+                self.lookup_postings(self.jp_keys(), self.jp_postings(), clean_digits.as_bytes())
             {
                 let i = id as usize;
                 let py = self.entry_pinyin(i);
@@ -1678,7 +1748,7 @@ impl ImeDict {
                         prev2_word,
                         prev_ctx,
                         self.entry_word(i),
-                        self.entries[i].freq,
+                        self.entries()[i].freq,
                     );
                     let rank = (eff as i64 + ctx * 6 / 10).max(0) as u64;
                     jp_tier1.push((rank, i, eff));
@@ -2018,7 +2088,7 @@ impl ImeDict {
                 let prefix_pins = &clean_pins[..k];
                 let mut tier2: Vec<(i64, usize, u32)> = Vec::new();
                 let posts =
-                    self.lookup_postings(&self.t9_keys, &self.t9_postings, prefix.as_bytes());
+                    self.lookup_postings(self.t9_keys(), self.t9_postings(), prefix.as_bytes());
                 for &id in posts.iter().take(60) {
                     let i = id as usize;
                     let py = self.entry_pinyin(i);
@@ -2032,7 +2102,7 @@ impl ImeDict {
                             prev2_word,
                             prev_ctx,
                             self.entry_word(i),
-                            self.entries[i].freq,
+                            self.entries()[i].freq,
                         );
                         tier2.push((eff as i64 + ctx, i, eff));
                     }
@@ -2044,7 +2114,7 @@ impl ImeDict {
                 // so full-pinyin inputs like 96636/94222653 are never flooded by unrelated 3-4 char words.
                 if !has_full_pinyin_zh && k <= 6 {
                     let jp_posts =
-                        self.lookup_postings(&self.jp_keys, &self.jp_postings, prefix.as_bytes());
+                        self.lookup_postings(self.jp_keys(), self.jp_postings(), prefix.as_bytes());
                     for &id in jp_posts.iter().take(60) {
                         let i = id as usize;
                         let py = self.entry_pinyin(i);
@@ -2058,7 +2128,7 @@ impl ImeDict {
                                 prev2_word,
                                 prev_ctx,
                                 self.entry_word(i),
-                                self.entries[i].freq,
+                                self.entries()[i].freq,
                             );
                             tier2_jp.push((eff as i64 + ctx * 6 / 10, i, eff));
                         }
@@ -2092,10 +2162,10 @@ impl ImeDict {
         // e.g. 942692 surfaces 现在 before Tier 3 dumps single characters.
         if clean_digits.len() >= 3 && candidates.len() < limit {
             let clean_bytes = clean_digits.as_bytes();
-            let lo = self.t9_keys.partition_point(|k| self.key_bytes(k) < clean_bytes);
+            let lo = self.t9_keys().partition_point(|k| self.key_bytes(k) < clean_bytes);
             let mut fwd: Vec<(i64, usize, u32)> = Vec::new();
             let mut scanned_fwd = 0usize;
-            for key in &self.t9_keys[lo..] {
+            for key in &self.t9_keys()[lo..] {
                 let kb = self.key_bytes(key);
                 if !kb.starts_with(clean_bytes) {
                     break;
@@ -2106,7 +2176,7 @@ impl ImeDict {
                 }
                 let ps = key.post_start as usize;
                 let pe = ps + (key.post_len as usize);
-                for &id in self.t9_postings[ps..pe].iter().take(12) {
+                for &id in self.t9_postings()[ps..pe].iter().take(12) {
                     let i = id as usize;
                     let py = self.entry_pinyin(i);
                     if !py.contains(' ') && extra > 1 {
@@ -2124,7 +2194,7 @@ impl ImeDict {
                             prev2_word,
                             prev_ctx,
                             self.entry_word(i),
-                            self.entries[i].freq,
+                            self.entries()[i].freq,
                         );
                         let phrase_bonus = if py.contains(' ') { 2_500 } else { 0 };
                         let rank =
@@ -2200,7 +2270,7 @@ impl ImeDict {
         let mut tier3: Vec<(usize, i64, u32, usize)> = Vec::new();
         for syl in leading_syls {
             let syl_t9_len = pinyin_to_t9_digits(syl).len();
-            for &id in self.lookup_postings(&self.py_keys, &self.py_postings, syl.as_bytes()) {
+            for &id in self.lookup_postings(self.py_keys(), self.py_postings(), syl.as_bytes()) {
                 let i = id as usize;
                 if self.entry_word(i).chars().count() == 1 {
                     let eff = self.effective_score_idx(i);
@@ -2208,7 +2278,7 @@ impl ImeDict {
                         prev2_word,
                         prev_ctx,
                         self.entry_word(i),
-                        self.entries[i].freq,
+                        self.entries()[i].freq,
                     );
                     tier3.push((syl_t9_len, eff as i64 + ctx, eff, i));
                 }
@@ -2234,9 +2304,9 @@ impl ImeDict {
             };
             for init in initial_filters {
                 let ib = init.as_bytes();
-                let lo = self.py_keys.partition_point(|k| self.key_bytes(k) < ib);
+                let lo = self.py_keys().partition_point(|k| self.key_bytes(k) < ib);
                 let mut scanned = 0usize;
-                for key in &self.py_keys[lo..] {
+                for key in &self.py_keys()[lo..] {
                     let kb = self.key_bytes(key);
                     if !kb.starts_with(ib) {
                         break;
@@ -2246,7 +2316,7 @@ impl ImeDict {
                     }
                     let ps = key.post_start as usize;
                     let pe = ps + (key.post_len as usize);
-                    for &id in self.py_postings[ps..pe].iter().take(24) {
+                    for &id in self.py_postings()[ps..pe].iter().take(24) {
                         let i = id as usize;
                         if self.entry_word(i).chars().count() == 1 {
                             let eff = self.effective_score_idx(i);
@@ -2254,7 +2324,7 @@ impl ImeDict {
                                 prev2_word,
                                 prev_ctx,
                                 self.entry_word(i),
-                                self.entries[i].freq,
+                                self.entries()[i].freq,
                             );
                             tier3.push((1, eff as i64 + ctx, eff, i));
                         }
@@ -2287,10 +2357,10 @@ impl ImeDict {
 
         // Tier 4: Prefix-completion fallback for incomplete syllables (O(log K) partition scan).
         let clean_bytes = clean_digits.as_bytes();
-        let lo = self.t9_keys.partition_point(|k| self.key_bytes(k) < clean_bytes);
+        let lo = self.t9_keys().partition_point(|k| self.key_bytes(k) < clean_bytes);
         let mut tier4: Vec<(i64, usize, u32)> = Vec::new();
         let mut scanned = 0usize;
-        for key in &self.t9_keys[lo..] {
+        for key in &self.t9_keys()[lo..] {
             let kb = self.key_bytes(key);
             if !kb.starts_with(clean_bytes) {
                 break;
@@ -2300,7 +2370,7 @@ impl ImeDict {
             }
             let ps = key.post_start as usize;
             let pe = ps + (key.post_len as usize);
-            for &id in self.t9_postings[ps..pe].iter().take(12) {
+            for &id in self.t9_postings()[ps..pe].iter().take(12) {
                 let i = id as usize;
                 let py = self.entry_pinyin(i);
                 if respects_boundaries(py, &required_boundaries)
@@ -2396,8 +2466,8 @@ impl ImeDict {
             for end in (pos + 1)..=max_end {
                 let span_digits = &clean_digits[pos..end];
                 let posts = self.lookup_postings(
-                    &self.t9_keys,
-                    &self.t9_postings,
+                    &self.t9_keys(),
+                    &self.t9_postings(),
                     span_digits.as_bytes(),
                 );
 
@@ -2480,7 +2550,7 @@ impl ImeDict {
                 {
                     for variant in expand_fuzzy_t9_variants(span_digits, 6) {
                         for &id in self
-                            .lookup_postings(&self.t9_keys, &self.t9_postings, variant.as_bytes())
+                            .lookup_postings(self.t9_keys(), self.t9_postings(), variant.as_bytes())
                             .iter()
                             .take(16)
                         {
@@ -3480,5 +3550,35 @@ mod tests {
             !xiabanle_texts.contains(&"性高潮") && !xiabanle_texts.contains(&"文化传播"),
             "Unexpected jp garbage in '94222653': {xiabanle_texts:?}"
         );
+    }
+}
+
+
+#[cfg(test)]
+mod shared_buf_tests {
+    use super::*;
+
+    #[test]
+    fn binary_dict_shares_single_backing_buffer() {
+        assert_eq!(std::mem::size_of::<FlatEntry>(), 16);
+        assert_eq!(std::mem::align_of::<FlatEntry>(), 4);
+        assert_eq!(std::mem::offset_of!(FlatEntry, freq), 12);
+        assert_eq!(std::mem::size_of::<KeySlice>(), 16);
+        assert_eq!(std::mem::size_of::<WordFreqKey>(), 12);
+
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../android/app/src/main/assets/dict/ime_dict.bin");
+        let raw = std::fs::read(path).expect("read ime_dict.bin");
+        let d1 = ImeDict::from_binary(&raw).expect("parse 1");
+        let d2 = ImeDict::from_binary(&raw).expect("parse 2");
+        assert!(Arc::ptr_eq(&d1.buf, &d2.buf), "expected shared Arc<Vec<u8>> backing buffer");
+        assert_eq!(d1.entry_count(), d2.entry_count());
+
+        let id = d1.word_id("你好").expect("word in dict");
+        assert_eq!(d2.word_id("你好"), Some(id));
+        assert_eq!(d1.bigram_log10(id, id), d2.bigram_log10(id, id));
+        let res = d1.lookup("nihao", None, 10);
+        let res2 = d2.lookup("nihao", None, 10);
+        assert_eq!(res.candidates.len(), res2.candidates.len());
     }
 }
