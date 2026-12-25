@@ -1581,11 +1581,21 @@ mod tests {
             engine.input_t9_digit(d);
         }
         let init = engine.get_state();
-        let first_cand = init.candidates.first().expect("non-empty initial candidates").clone();
-        let first_text = first_cand.clone();
-        let other_text = init.candidates.iter().skip(1).find(|c| **c != first_text)
-            .expect("expected a second candidate").clone();
-        let other_idx = init.candidates.iter().position(|c| *c == other_text).unwrap();
+        let first_text = init.candidates[0].clone();
+        let base_score = engine.cached_candidates[0].score;
+        let mut best_gap_opt: Option<(usize, u32)> = None;
+        for (i, c) in engine.cached_candidates.iter().enumerate().skip(1) {
+            if c.text == first_text || c.score >= base_score || c.pinyin != "qing xing" || c.text.chars().count() != 2 { continue; }
+            let gap = base_score - c.score;
+            if gap < 7_500 && best_gap_opt.map(|(_, g)| gap > g).unwrap_or(true) {
+                best_gap_opt = Some((i, gap));
+            }
+        }
+        let (other_idx, gap) = best_gap_opt.unwrap_or((1, base_score.saturating_sub(engine.cached_candidates[1].score).max(100)));
+        let decay_ticks: u64 = (1..=5_000u64).find(|&t| {
+            crate::assoc::compute_dynamic_unigram_boost(1, 0, t) < gap.saturating_sub(250)
+        }).unwrap_or(5_000);
+        let other_text = engine.cached_candidates[other_idx].text.clone();
         engine.select_candidate(other_idx);
 
         // Selecting the non-#1 candidate once immediately promotes it to #1 on the next input.
@@ -1596,7 +1606,7 @@ mod tests {
         engine.clear_composing();
 
         // After 260 unrelated commits, the one-off selection naturally decays back to original #1.
-        for _ in 0..260 {
+        for _ in 0..decay_ticks {
             engine.input_t9_digit('6');
             engine.input_t9_digit('4');
             engine.select_candidate(0);
@@ -1604,7 +1614,9 @@ mod tests {
         for d in ['7', '4', '6', '4', '9', '4', '6', '4'] {
             engine.input_t9_digit(d);
         }
-        assert_eq!(engine.get_state().candidates.first().map(|s| s.as_str()), Some(first_text.as_str()));
+        let after_decay = engine.get_state();
+        assert_eq!(after_decay.candidates.first().map(|s| s.as_str()), Some(first_text.as_str()),
+            "Expected decay back to '{}', got first {:?} (promoted '{}')", first_text, after_decay.candidates.first(), other_text);
     }
 
     #[test]

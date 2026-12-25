@@ -15,6 +15,7 @@ const EMBEDDED_DICT: &str = include_str!("../data/pinyin_dict.tsv");
 const BINARY_MAGIC: &[u8; 4] = b"RDIC";
 const BINARY_VERSION: u32 = 2;
 const HEADER_SIZE: usize = 52;
+const DICT_LOG10_OFFSET: f64 = 12.5;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -1319,7 +1320,7 @@ impl ImeDict {
         let mut out: Vec<(String, f32)> = Vec::with_capacity(py_max.len() + 420);
         for (py, max_freq) in py_max {
             let lp = if self.is_log_prob_scale {
-                ((max_freq as f32 / 10_000.0) - 12.0) * std::f32::consts::LN_10
+                ((max_freq as f32 / 10_000.0) - DICT_LOG10_OFFSET as f32) * std::f32::consts::LN_10
             } else {
                 ((max_freq as f32 + 1.0).ln() - 12.0).min(-1.0)
             };
@@ -1369,7 +1370,7 @@ impl ImeDict {
             if self.is_log_prob_scale {
                 if is_real_word {
                     let f = self.word_freq(&c.text).unwrap_or(c.score);
-                    ((f as f32) / 10_000.0 - 12.0) * std::f32::consts::LN_10
+                    ((f as f32) / 10_000.0 - DICT_LOG10_OFFSET as f32) * std::f32::consts::LN_10
                 } else {
                     ((c.score as f32) / 1_000.0 - 40.0) * std::f32::consts::LN_10
                 }
@@ -1441,7 +1442,7 @@ impl ImeDict {
             };
             let viterbi_penalty = if is_real_word { 0.0 } else { -1.5 };
             let joint_score =
-                swype_score + 0.45 * (dict_ln - global_best_dict_ln) + 0.35 * ctx_ln + viterbi_penalty;
+                swype_score + 0.60 * (dict_ln - global_best_dict_ln) + 0.35 * ctx_ln + viterbi_penalty;
             best_by_word
                 .entry(cand.text.clone())
                 .and_modify(|prev| {
@@ -1511,7 +1512,7 @@ impl ImeDict {
                 .zip(self.word_id(word))
                 .and_then(|(pid, cid)| self.bigram_log10(pid, cid))
             {
-                let uni_ll = (base_freq as f64) / 10_000.0 - 12.0;
+                let uni_ll = (base_freq as f64) / 10_000.0 - DICT_LOG10_OFFSET;
                 let pmi = (bg_ll - uni_ll).clamp(-0.4, 2.8);
                 if pmi > 0.0 {
                     return (pmi * 7_500.0).round() as i64;
@@ -1571,11 +1572,8 @@ impl ImeDict {
     ) -> LookupResult {
         let (clean_digits, required_boundaries, clean_pins) =
             parse_digits_boundaries_pins(digits, pinned_letters);
-        if clean_digits.is_empty() {
-            return LookupResult {
-                candidates: Vec::new(),
-                syllables: Vec::new(),
-            };
+        if clean_digits.is_empty() || limit == 0 {
+            return LookupResult { candidates: Vec::new(), syllables: Vec::new() };
         }
 
         let prev_ctx: Option<(&str, Option<u32>)> = prev_word
@@ -1592,21 +1590,23 @@ impl ImeDict {
             validate_locked_prefix(locked_syllables, &clean_digits, &required_boundaries);
         let is_single_syllable = required_boundaries.is_empty()
             && crate::t9::has_exact_single_syllable(&clean_digits, &effective_locked, &clean_pins);
+        let pins_all_some = !clean_pins.is_empty() && clean_pins.iter().all(|p| p.is_some());
+        let constrained = !effective_locked.is_empty() || !required_boundaries.is_empty();
 
         let mut candidates: Vec<Candidate> = Vec::new();
         let mut seen_words: HashSet<String> = HashSet::new();
         let mut shortcut_count: usize = 0;
         let mut has_full_pinyin_zh = false;
         let mut has_any_full_zh = false;
+        let mut deferred_extra: Vec<Candidate> = Vec::new();
+        let mut overflow_exact_all: Vec<Candidate> = Vec::new();
 
-        // Tier 00: User-defined local custom shortcuts (e.g. "kskbl" -> "康神开播了").
+        // Shortcuts (Tier 00).
         for sc in &self.user_shortcuts {
             if sc.t9_digits == clean_digits
                 && matches_shortcut_pins(&sc.code, &clean_pins)
                 && (effective_locked.is_empty()
-                    || effective_locked
-                        .first()
-                        .is_some_and(|l| sc.code.starts_with(l)))
+                    || effective_locked.first().is_some_and(|l| sc.code.starts_with(l)))
             {
                 if seen_words.insert(sc.text.clone()) {
                     candidates.push(Candidate {
@@ -1617,17 +1617,13 @@ impl ImeDict {
                     });
                     shortcut_count += 1;
                     if candidates.len() >= limit {
-                        return LookupResult {
-                            candidates,
-                            syllables,
-                        };
+                        return LookupResult { candidates, syllables };
                     }
                 }
             }
         }
 
-        // Tier 0: User-learned multi-step phrases and custom Viterbi sentences matching full digits or jianpin.
-        // Separate full-pinyin hits from jianpin hits so jianpin never hijacks exact single-syllable inputs.
+        // User learned phrases (Tier 0).
         let mut user_full_hits: Vec<(u64, &str, &str)> = Vec::new();
         let mut user_jp_hits: Vec<(u64, &str, &str)> = Vec::new();
         for up in &self.user_phrases {
@@ -1638,45 +1634,28 @@ impl ImeDict {
                 && matches_locked_syllables(&up.pinyin, &effective_locked, false, true)
                 && matches_entry_pins(&up.pinyin, &clean_pins, false)
             {
-                user_full_hits.push((
-                    10_000_000u64 + dyn_boost + (up.count as u64),
-                    up.word.as_str(),
-                    up.pinyin.as_str(),
-                ));
+                user_full_hits.push((10_000_000 + dyn_boost + (up.count as u64), up.word.as_str(), up.pinyin.as_str()));
             } else if clean_digits.len() >= 2
                 && up.jianpin_t9 == clean_digits
-                && respects_jianpin_boundaries(
-                    py_syllable_count(&up.pinyin),
-                    &required_boundaries,
-                )
+                && respects_jianpin_boundaries(py_syllable_count(&up.pinyin), &required_boundaries)
                 && matches_locked_syllables(&up.pinyin, &effective_locked, true, true)
                 && matches_entry_pins(&up.pinyin, &clean_pins, true)
             {
-                user_jp_hits.push((
-                    5_000_000u64 + dyn_boost + (up.count as u64),
-                    up.word.as_str(),
-                    up.pinyin.as_str(),
-                ));
+                user_jp_hits.push((5_000_000 + dyn_boost + (up.count as u64), up.word.as_str(), up.pinyin.as_str()));
             }
         }
         user_full_hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
         user_jp_hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
-
         for (score, word, py) in user_full_hits {
             if seen_words.insert(word.to_string()) {
                 has_full_pinyin_zh = true;
                 has_any_full_zh = true;
                 candidates.push(Candidate {
-                    text: word.to_string(),
-                    pinyin: py.to_string(),
-                    consumed_digits: digits.len(),
-                    score: score as u32,
+                    text: word.to_string(), pinyin: py.to_string(),
+                    consumed_digits: digits.len(), score: score as u32,
                 });
                 if candidates.len() >= limit {
-                    return LookupResult {
-                        candidates,
-                        syllables,
-                    };
+                    return LookupResult { candidates, syllables };
                 }
             }
         }
@@ -1688,29 +1667,24 @@ impl ImeDict {
                 if seen_words.insert(word.to_string()) {
                     has_any_full_zh = true;
                     candidates.push(Candidate {
-                        text: word.to_string(),
-                        pinyin: py.to_string(),
-                        consumed_digits: digits.len(),
-                        score: score as u32,
+                        text: word.to_string(), pinyin: py.to_string(),
+                        consumed_digits: digits.len(), score: score as u32,
                     });
                     if candidates.len() >= limit {
-                        return LookupResult {
-                            candidates,
-                            syllables,
-                        };
+                        return LookupResult { candidates, syllables };
                     }
                 }
             }
             Vec::new()
         };
+        let had_deferred_user_jp = !deferred_user_jp.is_empty();
 
-        // Tier 1: Exact full-digit-length matches (+ optional fuzzy pinyin matches with penalty).
-        // Stored separately from jianpin so single-syllable full-pinyin matches always lead
-        // and non-single-syllable full-pinyin + Viterbi sentences beat 4-char jianpin idioms.
-        let mut tier1_full: Vec<(u64, usize, u32, bool, i64, u32)> = Vec::new();
-        let mut tier1_ids: HashSet<usize> = HashSet::new();
-        for &id in self.lookup_postings(self.t9_keys(), self.t9_postings(), clean_digits.as_bytes()).iter().take(600)
-        {
+        // Collect exact and fuzzy full-digit matches separately (librime lane separation).
+        let mut exact_pool: Vec<(f64, usize, u32)> = Vec::new(); // (score_ll, entry_idx, eff)
+        let mut fuzzy_pool: Vec<(f64, usize, u32)> = Vec::new();
+        let allow_fuzzy = self.fuzzy_pinyin && effective_locked.is_empty()
+            && clean_pins.iter().all(|p| p.is_none());
+        for &id in self.lookup_postings(self.t9_keys(), self.t9_postings(), clean_digits.as_bytes()).iter().take(600) {
             let i = id as usize;
             let py = self.entry_pinyin(i);
             if respects_boundaries(py, &required_boundaries)
@@ -1718,305 +1692,329 @@ impl ImeDict {
                 && matches_entry_pins(py, &clean_pins, false)
             {
                 let eff = self.effective_score_idx(i);
-                let ctx = self.context_transition_boost(
-                    prev2_word,
-                    prev_ctx,
-                    self.entry_word(i),
-                    self.entries()[i].freq,
-                );
-                let bonus: u64 = if is_single_syllable {
-                    if py.contains(' ') {
-                        6_000
-                    } else {
-                        18_000
-                    }
-                } else if py.contains(' ') {
-                    28_000
-                } else {
-                    15_000
-                };
-                let rank = (eff as i64 + ctx).max(0) as u64 + bonus;
-                tier1_full.push((rank, i, eff, false, ctx, eff));
-                tier1_ids.insert(i);
+                let ctx = self.context_transition_boost(prev2_word, prev_ctx, self.entry_word(i), self.entries()[i].freq);
+                let sc = (eff as f64 + ctx as f64) / 10_000.0 - DICT_LOG10_OFFSET;
+                exact_pool.push((sc, i, eff));
             }
         }
-        if self.fuzzy_pinyin && effective_locked.is_empty() && clean_pins.iter().all(|p| p.is_none())
-        {
+        if allow_fuzzy {
             for variant in expand_fuzzy_t9_variants(&clean_digits, 16) {
-                for &id in
-                    self.lookup_postings(self.t9_keys(), self.t9_postings(), variant.as_bytes())
-                        .iter()
-                        .take(24)
-                {
+                if variant == clean_digits { continue; }
+                for &id in self.lookup_postings(self.t9_keys(), self.t9_postings(), variant.as_bytes()).iter().take(24) {
                     let i = id as usize;
-                    if !tier1_ids.insert(i) {
-                        continue;
-                    }
                     let py = self.entry_pinyin(i);
-                    if pinyin_fuzzy_matches_digits(py, &clean_digits, &required_boundaries) {
+                    if pinyin_fuzzy_matches_digits(py, &clean_digits, &required_boundaries)
+                        && matches_entry_pins(py, &clean_pins, false)
+                        && matches_locked_syllables(py, &effective_locked, false, true)
+                    {
                         let eff = self.effective_score_idx(i);
-                        let ctx = self.context_transition_boost(
-                            prev2_word,
-                            prev_ctx,
-                            self.entry_word(i),
-                            self.entries()[i].freq,
-                        );
-                        let bonus: u64 = if is_single_syllable {
-                            0
-                        } else if py.contains(' ') {
-                            12_000
-                        } else {
-                            0
-                        };
-                        let rank = ((eff as i64 + ctx).max(0) as u64 + bonus).saturating_sub(8_000);
-                        tier1_full.push((rank, i, eff.saturating_sub(8_000), true, ctx, eff));
+                        let ctx = self.context_transition_boost(prev2_word, prev_ctx, self.entry_word(i), self.entries()[i].freq);
+                        // Explicit fuzzy credibility penalty (probability x ~0.05).
+                        let sc = (eff as f64 + ctx as f64) / 10_000.0 - DICT_LOG10_OFFSET - 1.3;
+                        fuzzy_pool.push((sc, i, eff.saturating_sub(13_000)));
                     }
                 }
             }
+            fuzzy_pool.sort_by(|a, b| b.0.total_cmp(&a.0));
+            fuzzy_pool.dedup_by_key(|x| x.1);
         }
-
-        let mut jp_tier1: Vec<(u64, usize, u32)> = Vec::new();
-        if clean_digits.len() >= 2 {
-            for &id in
-                self.lookup_postings(self.jp_keys(), self.jp_postings(), clean_digits.as_bytes())
-            {
-                let i = id as usize;
-                let py = self.entry_pinyin(i);
-                let syl_cnt = py_syllable_count(py);
-                if respects_jianpin_boundaries(syl_cnt, &required_boundaries)
-                    && matches_locked_syllables(py, &effective_locked, true, true)
-                    && matches_entry_pins(py, &clean_pins, true)
-                {
-                    let eff = self.effective_score_idx(i);
-                    let ctx = self.context_transition_boost(
-                        prev2_word,
-                        prev_ctx,
-                        self.entry_word(i),
-                        self.entries()[i].freq,
-                    );
-                    let rank = (eff as i64 + ctx * 6 / 10).max(0) as u64;
-                    jp_tier1.push((rank, i, eff));
-                }
-            }
-            jp_tier1.sort_by(|a, b| b.0.cmp(&a.0));
-            jp_tier1.truncate(24);
-        }
+        exact_pool.sort_by(|a, b| b.0.total_cmp(&a.0));
 
         if is_single_syllable {
-            tier1_full.sort_by(|a, b| {
-                b.0.cmp(&a.0).then_with(|| {
-                    let a_multi = self.entry_pinyin(a.1).contains(' ');
-                    let b_multi = self.entry_pinyin(b.1).contains(' ');
-                    a_multi.cmp(&b_multi)
-                })
-            });
-
-            // 1. Emit up to 2 leading full-pinyin single-char matches first (slot #1 never hijacked).
-            let mut used_tier1 = vec![false; tier1_full.len()];
             let mut leading_singles = 0usize;
-            for (idx, &(_, i, score, _, _, _)) in tier1_full.iter().enumerate() {
-                if self.entry_pinyin(i).contains(' ') {
-                    continue;
-                }
+            for &(_, i, score) in &exact_pool {
+                if self.entry_pinyin(i).contains(' ') { continue; }
                 let word = self.entry_word(i);
                 if seen_words.insert(word.to_string()) {
-                    used_tier1[idx] = true;
                     has_full_pinyin_zh = true;
                     has_any_full_zh = true;
                     candidates.push(Candidate {
-                        text: word.to_string(),
-                        pinyin: self.entry_pinyin(i).to_string(),
-                        consumed_digits: digits.len(),
-                        score,
+                        text: word.to_string(), pinyin: self.entry_pinyin(i).to_string(),
+                        consumed_digits: digits.len(), score,
                     });
                     leading_singles += 1;
-                    if candidates.len() >= limit {
-                        return LookupResult {
-                            candidates,
-                            syllables,
-                        };
-                    }
-                    if leading_singles >= 2 {
-                        break;
-                    }
+                    if candidates.len() >= limit || leading_singles >= 2 { break; }
                 }
             }
-
-            // 2. Insert deferred user-phrase jianpin hits after leading single-char matches.
             for (score, word, py) in deferred_user_jp {
                 if seen_words.insert(word.to_string()) {
                     has_any_full_zh = true;
                     candidates.push(Candidate {
-                        text: word.to_string(),
-                        pinyin: py.to_string(),
-                        consumed_digits: digits.len(),
-                        score: score as u32,
+                        text: word.to_string(), pinyin: py.to_string(),
+                        consumed_digits: digits.len(), score: score as u32,
                     });
                     if candidates.len() >= limit {
-                        return LookupResult {
-                            candidates,
-                            syllables,
-                        };
+                        return LookupResult { candidates, syllables };
                     }
                 }
             }
-
-            if self.is_log_prob_scale && effective_locked.is_empty() && clean_digits.len() >= 2 && clean_digits.len() <= 6 {
-                let pred_hits = self.predict_sentences(digits, &clean_digits, &clean_pins, prev_word, 1);
-                if let Some(pc) = pred_hits.into_iter().next() {
+            // Merge remaining exact matches with modestly penalized jianpin.
+            let mut jp_tier1: Vec<(u64, usize, u32)> = Vec::new();
+            if clean_digits.len() >= 2 {
+                for &id in self.lookup_postings(self.jp_keys(), self.jp_postings(), clean_digits.as_bytes()) {
+                    let i = id as usize;
+                    if respects_jianpin_boundaries(py_syllable_count(self.entry_pinyin(i)), &required_boundaries)
+                        && matches_locked_syllables(self.entry_pinyin(i), &effective_locked, true, true)
+                        && matches_entry_pins(self.entry_pinyin(i), &clean_pins, true)
+                    {
+                        jp_tier1.push((self.effective_score_idx(i) as u64, i, self.effective_score_idx(i)));
+                    }
+                }
+                jp_tier1.sort_by(|a, b| b.0.cmp(&a.0));
+                jp_tier1.truncate(16);
+            }
+            let mut merged: Vec<(f64, usize, u32)> = exact_pool.iter().map(|&(s, i, e)| (s, i, e)).collect();
+            for &(r, i, score) in &jp_tier1 {
+                let sc = score as f64 / 10_000.0 - DICT_LOG10_OFFSET - 1.0;
+                let _ = r;
+                merged.push((sc, i, score));
+            }
+            merged.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (_, i, score) in merged {
+                if candidates.len() >= limit { break; }
+                let word = self.entry_word(i);
+                if seen_words.insert(word.to_string()) {
+                    has_any_full_zh = true;
+                    candidates.push(Candidate {
+                        text: word.to_string(), pinyin: self.entry_pinyin(i).to_string(),
+                        consumed_digits: digits.len(), score,
+                    });
+                }
+            }
+            // One LM continuation sentence at slot #3 on short syllables (no deferred user jianpin).
+            if !constrained && !had_deferred_user_jp && clean_digits.len() >= 2 && clean_digits.len() <= 6 {
+                for pc in self.predict_sentences(digits, &clean_digits, &clean_pins, prev_word, 2) {
                     if pc.text.chars().count() >= 6 && pc.text.chars().count() <= 12 && seen_words.insert(pc.text.clone()) {
-                        candidates.insert(2.min(candidates.len()), pc);
-                        has_any_full_zh = true;
+                        let pos = candidates.len().min(2);
+                        candidates.insert(pos, pc);
+                        candidates.truncate(limit);
+                        break;
                     }
                 }
             }
-
-            // 3. Merge remaining full-pinyin matches with penalized system jianpin matches.
-            let mut merged: Vec<(u64, usize, u32, bool)> = Vec::new();
-            for (idx, &(rank, i, score, _, _, _)) in tier1_full.iter().enumerate() {
-                if !used_tier1[idx] {
-                    merged.push((rank, i, score, true));
-                }
-            }
-            for &(rank, i, score) in &jp_tier1 {
-                merged.push((rank.saturating_sub(10_000), i, score, false));
-            }
-            merged.sort_by(|a, b| {
-                b.0.cmp(&a.0).then_with(|| {
-                    b.3.cmp(&a.3)
-                })
-            });
-            for (_, i, score, is_full_py) in merged {
+            // Fuzzy single-syllable matches go strictly after exact ones (never top-2).
+            for (_, i, score) in fuzzy_pool {
+                if candidates.len() >= limit { break; }
                 let word = self.entry_word(i);
                 if seen_words.insert(word.to_string()) {
-                    if is_full_py {
-                        has_full_pinyin_zh = true;
-                    }
-                    has_any_full_zh = true;
                     candidates.push(Candidate {
-                        text: word.to_string(),
-                        pinyin: self.entry_pinyin(i).to_string(),
-                        consumed_digits: digits.len(),
-                        score,
+                        text: word.to_string(), pinyin: self.entry_pinyin(i).to_string(),
+                        consumed_digits: digits.len(), score,
                     });
-                    if candidates.len() >= limit {
-                        return LookupResult {
-                            candidates,
-                            syllables,
-                        };
-                    }
-                }
-            }
-        } else if !self.is_log_prob_scale {
-            // Embedded TSV fallback keeps original ordering semantics.
-            tier1_full.sort_by(|a, b| {
-                b.0.cmp(&a.0).then_with(|| py_syllable_count(self.entry_pinyin(a.1)).cmp(&py_syllable_count(self.entry_pinyin(b.1))))
-            });
-            for &(_, i, score, _, _, _) in &tier1_full {
-                if candidates.len() >= limit { break; }
-                let word = self.entry_word(i);
-                if seen_words.insert(word.to_string()) {
-                    has_full_pinyin_zh = true; has_any_full_zh = true;
-                    candidates.push(Candidate { text: word.to_string(), pinyin: self.entry_pinyin(i).to_string(), consumed_digits: digits.len(), score });
-                }
-            }
-            let vh = if clean_digits.len() >= 4 && clean_digits.len() <= 64 {
-                self.viterbi_sentences(digits, &clean_digits, &required_boundaries, &effective_locked, &clean_pins, prev_ctx)
-            } else { Vec::new() };
-            for (vc, _) in vh {
-                if candidates.len() >= limit { break; }
-                if seen_words.insert(vc.text.clone()) {
-                    has_full_pinyin_zh = true; has_any_full_zh = true;
-                    candidates.push(vc);
-                }
-            }
-            for (_, i, score) in jp_tier1 {
-                if candidates.len() >= limit { break; }
-                let word = self.entry_word(i);
-                if seen_words.insert(word.to_string()) {
-                    has_any_full_zh = true;
-                    candidates.push(Candidate { text: word.to_string(), pinyin: self.entry_pinyin(i).to_string(), consumed_digits: digits.len(), score });
                 }
             }
         } else {
-            let viterbi_hits = if clean_digits.len() >= 4 && clean_digits.len() <= 64 {
-                self.viterbi_sentences(digits, &clean_digits, &required_boundaries, &effective_locked, &clean_pins, prev_ctx)
+            // Segment-graph partial-syllable (简全混) matches on exact-letter input (e.g. haox).
+            let seg_mix_entries: Vec<(f64, usize, u32)> = if !constrained && pins_all_some {
+                self.match_partial_syllable_words(digits.len(), &clean_digits, &clean_pins, &required_boundaries, prev2_word, prev_ctx)
             } else { Vec::new() };
 
-            let unconstrained = effective_locked.is_empty() && required_boundaries.is_empty();
-            let mut unified: Vec<(f64, Candidate, bool)> = Vec::new();
-            for &(_, i, score, is_fuzzy, ctx, eff) in &tier1_full {
-                let fuzzy_pen = if is_fuzzy { -0.8 } else { 0.0 };
-                let rank_log = (eff as f64 + ctx as f64) / 10_000.0 - 12.0 + 0.45 + fuzzy_pen;
-                unified.push((rank_log, Candidate {
-                    text: self.entry_word(i).to_string(),
-                    pinyin: self.entry_pinyin(i).to_string(),
-                    consumed_digits: digits.len(),
-                    score,
-                }, true));
-            }
-            for &(rank, i, score) in &jp_tier1 {
-                let pins_some = clean_pins.iter().any(|p| p.is_some());
-                let jp_bonus: f64 = match (clean_digits.len(), pins_some) {
-                    (2, _) => -0.45,
-                    (3, true) => 0.0,
-                    (3, false) => -0.2,
-                    (_, true) => 0.45,
-                    (_, false) => -0.3,
-                };
-                let rank_log = rank as f64 / 10_000.0 - 12.0 + jp_bonus;
-                unified.push((rank_log, Candidate {
-                    text: self.entry_word(i).to_string(),
-                    pinyin: self.entry_pinyin(i).to_string(),
-                    consumed_digits: digits.len(),
-                    score,
-                }, false));
-            }
-            for (vc, raw_sc) in viterbi_hits {
-                let syls = py_syllable_count(&vc.pinyin).max(1) as f64;
-                if unconstrained && raw_sc / syls < -2.35 {
-                    continue;
-                }
-                let pseudo_ll = (raw_sc / syls * 3.0 + 0.6).min(-1.2);
-                unified.push((pseudo_ll, vc, false));
-            }
-            unified.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.2.cmp(&a.2)));
-            for (_, cand, _) in unified {
-                if candidates.len() >= limit { break; }
-                if seen_words.insert(cand.text.clone()) {
-                    has_full_pinyin_zh = true;
-                    has_any_full_zh = true;
-                    candidates.push(cand);
+            // Quality-filtered jianpin pool.
+            let mut jp_list: Vec<(u32, Candidate)> = Vec::new(); // (eff_adj, cand)
+            if clean_digits.len() >= 2 {
+                for &id in self.lookup_postings(self.jp_keys(), self.jp_postings(), clean_digits.as_bytes()).iter().take(80) {
+                    let i = id as usize;
+                    let py = self.entry_pinyin(i);
+                    let eff = self.effective_score_idx(i);
+                    if self.is_log_prob_scale {
+                        if pins_all_some && eff < 68_000 { continue; }
+                        if !pins_all_some && eff < 62_000 { continue; }
+                    }
+                    if respects_jianpin_boundaries(py_syllable_count(py), &required_boundaries)
+                        && matches_locked_syllables(py, &effective_locked, true, true)
+                        && matches_entry_pins(py, &clean_pins, true)
+                    {
+                        let jp_pen_eff: f64 = if !self.is_log_prob_scale {
+                            0.0
+                        } else if pins_all_some {
+                            if clean_digits.len() >= 4 { 1_200.0 } else { 3_500.0 }
+                        } else if clean_digits.len() >= 4 { 1_500.0 } else { 6_000.0 };
+                        let eff_adj = ((eff as f64 - jp_pen_eff).max(0.0)) as u32;
+                        let cand = Candidate {
+                            text: self.entry_word(i).to_string(), pinyin: py.to_string(),
+                            consumed_digits: digits.len(), score: eff,
+                        };
+                        jp_list.push((eff_adj, cand));
+                    }
                 }
             }
 
-            if unconstrained && candidates.len() < 5 && candidates.len() < limit {
-                let need = (5 - candidates.len()).min(limit - candidates.len());
-                let pref = self.prefix_completion_phrases(digits.len(), &clean_digits, &clean_pins, &seen_words, need);
-                for pc in pref {
-                    if candidates.len() >= limit { break; }
-                    if seen_words.insert(pc.text.clone()) {
+            let pref_cands = if !constrained {
+                self.prefix_completion_phrases(digits.len(), &clean_digits, &clean_pins, &HashSet::new(), 30)
+            } else { Vec::new() };
+
+            let mut seg_list: Vec<(u32, Candidate)> = seg_mix_entries.iter().map(|&(_, i, eff)| {
+                (eff, Candidate {
+                    text: self.entry_word(i).to_string(), pinyin: self.entry_pinyin(i).to_string(),
+                    consumed_digits: digits.len(), score: eff,
+                })
+            }).collect();
+            seg_list.sort_by(|a, b| b.0.cmp(&a.0));
+            jp_list.sort_by(|a, b| b.0.cmp(&a.0));
+            let best_jp = jp_list.first().map(|(_, c)| c.clone());
+            let second_jp = jp_list.get(1).map(|(_, c)| c.clone());
+            let jp_top_eff = jp_list.first().map(|(_, c)| c.score).unwrap_or(0);
+            let seg_ranked: Vec<Candidate> = seg_list.into_iter().map(|(_, c)| c).collect();
+            let mut jp_pref_merged: Vec<(u32, Candidate)> = jp_list;
+            for pc in pref_cands {
+                let extra_d = pinyin_to_t9_digits(&pc.pinyin).len().saturating_sub(clean_digits.len()) as u32;
+                let key = pc.score.saturating_sub(extra_d.saturating_mul(600));
+                jp_pref_merged.push((key, pc));
+            }
+            jp_pref_merged.sort_by(|a, b| b.0.cmp(&a.0));
+
+            // Quality Viterbi sentences.
+            let mut viterbi_hits: Vec<Candidate> = Vec::new();
+            if clean_digits.len() >= 4 && clean_digits.len() <= 64 {
+                for (vc, raw_sc) in self.viterbi_sentences(digits, &clean_digits, &required_boundaries, &effective_locked, &clean_pins, prev_ctx) {
+                    let syls = py_syllable_count(&vc.pinyin).max(1) as f64;
+                    if !constrained && raw_sc / syls < -2.35 { continue; }
+                    viterbi_hits.push(vc);
+                }
+            }
+
+            // Exact candidates.
+            let exact_cands: Vec<Candidate> = exact_pool.iter().map(|&(_, i, score)| Candidate {
+                text: self.entry_word(i).to_string(), pinyin: self.entry_pinyin(i).to_string(),
+                consumed_digits: digits.len(), score,
+            }).collect();
+
+            // Lead long-input Viterbi sentences when there are no exact full-pinyin words.
+            let lead_with_viterbi = exact_cands.is_empty() && clean_digits.len() >= 8 && !viterbi_hits.is_empty();
+            if lead_with_viterbi {
+                for vc in viterbi_hits.iter().take(4) {
+                    if seen_words.insert(vc.text.clone()) {
                         has_full_pinyin_zh = true;
                         has_any_full_zh = true;
-                        candidates.push(pc);
+                        candidates.push(vc.clone());
                     }
                 }
             }
 
-            if unconstrained && clean_digits.len() <= 18 && candidates.len() < 12 && candidates.len() < limit {
-                let pred_hits = self.predict_sentences(digits, &clean_digits, &clean_pins, prev_word, 2);
-                for pc in pred_hits {
-                    if pc.text.chars().count() < 6 || pc.text.chars().count() > 12 || seen_words.contains(&pc.text) {
+            // 1. Exact full-pinyin head with libime-style Score Filter: homophone variants far
+            // below the strongest lane hit (>~1.4 log10 units rarer) go to overflow instead of head.
+            let max_exact_head: usize = if constrained { 6 } else { 4 };
+            let ref_eff = exact_cands.first().map(|c| c.score).unwrap_or(0).max(jp_top_eff);
+            let exact_floor = ref_eff.saturating_sub(14_000);
+            let mut exact_head_n = 0usize;
+            for c in exact_cands {
+                if exact_head_n < max_exact_head && (constrained || c.score >= exact_floor) {
+                    if seen_words.insert(c.text.clone()) {
+                        has_full_pinyin_zh = true;
+                        has_any_full_zh = true;
+                        candidates.push(c);
+                        exact_head_n += 1;
                         continue;
                     }
-                    seen_words.insert(pc.text.clone());
-                    let pos = candidates.len().min(4);
-                    candidates.insert(pos, pc);
-                    has_full_pinyin_zh = true;
+                }
+                overflow_exact_all.push(c);
+            }
+
+            // 2. Partial-syllable mix (26-key 简全混 like haox -> 好像) follows exact words,
+            // so partial last syllables (ke+y -> 刻印) never outrank exact syllables (ke+yi -> 可以).
+            let mut seg_emitted = 0usize;
+            for c in seg_ranked {
+                if seg_emitted >= 2 { deferred_extra.push(c); continue; }
+                if seen_words.insert(c.text.clone()) {
                     has_any_full_zh = true;
-                    break;
+                    candidates.push(c);
+                    seg_emitted += 1;
                 }
             }
+
+            // 3. Jianpin and forward-prefix completions compete on comparable adjusted scores,
+            // capped to 4 new head entries so downstream tiers still have room.
+            let mut merged_emitted = 0usize;
+            for (_, c) in jp_pref_merged {
+                if merged_emitted >= 4 { deferred_extra.push(c); continue; }
+                if seen_words.insert(c.text.clone()) {
+                    has_any_full_zh = true;
+                    candidates.push(c);
+                    merged_emitted += 1;
+                }
+            }
+
+            // 4. Guarantee top jianpin initial match (e.g. 半途而废 for btef) a spot in top 4.
+            if let Some(best_jp) = best_jp {
+                if !candidates.iter().take(4).any(|c| c.text == best_jp.text) {
+                    if let Some(old_pos) = candidates.iter().position(|c| c.text == best_jp.text) {
+                        let existing = candidates.remove(old_pos);
+                        let pos = candidates.len().min(3);
+                        candidates.insert(pos, existing);
+                    } else {
+                        seen_words.insert(best_jp.text.clone());
+                        let pos = candidates.len().min(3);
+                        candidates.insert(pos, best_jp);
+                    }
+                    has_any_full_zh = true;
+                }
+            }
+
+            if !pins_all_some {
+                if let Some(sjp) = second_jp {
+                    if !candidates.iter().take(6).any(|c| c.text == sjp.text) {
+                        if let Some(old_pos) = candidates.iter().position(|c| c.text == sjp.text) {
+                            let existing = candidates.remove(old_pos);
+                            let pos = candidates.len().min(5);
+                            candidates.insert(pos, existing);
+                        } else {
+                            seen_words.insert(sjp.text.clone());
+                            let pos = candidates.len().min(5);
+                            candidates.insert(pos, sjp);
+                        }
+                    }
+                }
+            }
+
+            if !lead_with_viterbi && !viterbi_hits.is_empty() {
+                let v_limit = if constrained || !self.is_log_prob_scale { 2 } else { 1 };
+                for vc in viterbi_hits.into_iter().take(v_limit) {
+                    if !seen_words.contains(&vc.text) {
+                        seen_words.insert(vc.text.clone());
+                        has_any_full_zh = true;
+                        let pos = candidates.len().min(6);
+                        candidates.insert(pos, vc);
+                    }
+                }
+            }
+
+
+            // Fuzzy pool after exact/main pools, band-filtered.
+            if !fuzzy_pool.is_empty() {
+                const FUZZY_BAND: f64 = 1.7;
+                let ftop = fuzzy_pool.first().map(|x| x.0).unwrap_or(-10.0);
+                for (sc, i, score) in fuzzy_pool {
+                    if sc < ftop - FUZZY_BAND { continue; }
+                    let word = self.entry_word(i);
+                    if seen_words.insert(word.to_string()) {
+                        has_any_full_zh = true;
+                        candidates.push(Candidate {
+                            text: word.to_string(), pinyin: self.entry_pinyin(i).to_string(),
+                            consumed_digits: digits.len(), score,
+                        });
+                    }
+                }
+            }
+        }
+
+        for c in overflow_exact_all {
+            if candidates.len() >= limit { break; }
+            if seen_words.insert(c.text.clone()) {
+                has_any_full_zh = true;
+                candidates.push(c);
+            }
+        }
+        // Full-code-length deferred jianpin/prefix matches outrank shorter-prefix Tier 2 matches;
+        // cap to 8 here so Tier 2.5 completions and Tier 3 singles still have room.
+        if !deferred_extra.is_empty() {
+            let keep_from = deferred_extra.len().min(8);
+            for c in deferred_extra.iter().take(8) {
+                if candidates.len() >= limit { break; }
+                if seen_words.insert(c.text.clone()) {
+                    candidates.push(c.clone());
+                }
+            }
+            deferred_extra.drain(..keep_from);
         }
 
         // Tier 1.6: Optional user-enabled domain extension packs (strictly lower priority
@@ -2265,20 +2263,29 @@ impl ImeDict {
             let insert_base = (shortcut_count + 4).min(candidates.len());
             for (_, i, score) in fwd.into_iter().take(12) {
                 let word = self.entry_word(i);
+                let cand = Candidate {
+                    text: word.to_string(),
+                    pinyin: self.entry_pinyin(i).to_string(),
+                    consumed_digits: digits.len(),
+                    score,
+                };
+                let promote = clean_digits.len() >= 4
+                    && inserted_early < 2
+                    && score >= 78_000
+                    && pinyin_to_t9_digits(&cand.pinyin).len() == clean_digits.len() + 1;
+                if promote {
+                    if let Some(old_pos) = candidates.iter().position(|c| c.text == cand.text) {
+                        if old_pos >= insert_base + inserted_early {
+                            let existing = candidates.remove(old_pos);
+                            let pos = (insert_base + inserted_early).min(candidates.len());
+                            candidates.insert(pos, existing);
+                            inserted_early += 1;
+                        }
+                        continue;
+                    }
+                }
                 if seen_words.insert(word.to_string()) {
-                    let cand = Candidate {
-                        text: word.to_string(),
-                        pinyin: self.entry_pinyin(i).to_string(),
-                        consumed_digits: digits.len(),
-                        score,
-                    };
-                    // Promote up to 2 high-frequency 1-digit forward completions right after
-                    // top exact hits so "边打边看" surfaces 现在 for 942692 without hijacking #1.
-                    if clean_digits.len() >= 4
-                        && inserted_early < 2
-                        && score >= 78_000
-                        && pinyin_to_t9_digits(&cand.pinyin).len() == clean_digits.len() + 1
-                    {
+                    if promote {
                         let pos = (insert_base + inserted_early).min(candidates.len());
                         candidates.insert(pos, cand);
                         inserted_early += 1;
@@ -2293,6 +2300,13 @@ impl ImeDict {
                         };
                     }
                 }
+            }
+        }
+
+        for c in deferred_extra {
+            if candidates.len() >= limit { break; }
+            if seen_words.insert(c.text.clone()) {
+                candidates.push(c);
             }
         }
 
@@ -2470,6 +2484,87 @@ impl ImeDict {
         }
     }
 
+    /// Segment-graph match for partial-syllable (简全混) queries such as `haox` -> `hao` + `x`.
+    /// Non-last segments must be complete syllables matching exact span digits and pins;
+    /// only the final segment may be an incomplete syllable prefix. Returns top entries by freq.
+    fn match_partial_syllable_words(
+        &self,
+        digits_len: usize,
+        clean_digits: &str,
+        clean_pins: &[Option<char>],
+        required_boundaries: &[usize],
+        prev2_word: Option<&str>,
+        prev_ctx: Option<(&str, Option<u32>)>,
+    ) -> Vec<(f64, usize, u32)> {
+        let n = clean_digits.len();
+        if n < 2 || n > 32 {
+            return Vec::new();
+        }
+        // Precompute valid full-syllable spans (start, end) over clean_digits for fast DP pruning.
+        let mut full_next: Vec<Vec<usize>> = vec![Vec::new(); n + 1];
+        for pos in 0..n {
+            for end in (pos + 1)..=n.min(pos + 6) {
+                let span = &clean_digits[pos..end];
+                if required_boundaries.iter().any(|&b| b > pos && b < end) {
+                    continue;
+                }
+                // Only include spans that correspond to at least one valid full syllable matching pins.
+                let has_syl = crate::t9::matching_syllables_for_prefix_with_pins(span, &clean_pins[pos..end])
+                    .into_iter()
+                    .any(|s| pinyin_to_t9_digits(s) == span);
+                if has_syl {
+                    full_next[pos].push(end);
+                }
+            }
+        }
+
+        let mut found: Vec<(f64, usize, u32)> = Vec::new();
+        let keys = self.t9_keys();
+        let lo = keys.partition_point(|k| self.key_bytes(k) < clean_digits.as_bytes());
+        let mut postings_scanned = 0usize;
+        for key in &keys[lo..] {
+            let kb = self.key_bytes(key);
+            if !kb.starts_with(clean_digits.as_bytes()) {
+                break;
+            }
+            if kb == clean_digits.as_bytes() {
+                // Exact full-length keys belong to exact pool; still evaluate below only if partial path matches.
+            }
+            let ps = key.post_start as usize;
+            let pe = (ps + key.post_len as usize).min(self.t9_postings().len());
+            for &id in &self.t9_postings()[ps..pe.min(ps + 12)] {
+                postings_scanned += 1;
+                if postings_scanned > 6_000 || found.len() >= 200 {
+                    break;
+                }
+                let i = id as usize;
+                let py = self.entry_pinyin(i);
+                if !py.contains(' ') { continue; }
+                if !respects_boundaries(py, required_boundaries)
+                    || !matches_entry_pins(py, clean_pins, false)
+                    || !matches_locked_syllables(py, &[], false, false)
+                {
+                    continue;
+                }
+                if !py_matches_seg_mix(py, clean_digits, clean_pins, &full_next, required_boundaries) {
+                    continue;
+                }
+                // Skip if input is just exact full-length digits with no partial last segment matched.
+                let eff = self.effective_score_idx(i);
+                let ctx = self.context_transition_boost(prev2_word, prev_ctx, self.entry_word(i), self.entries()[i].freq);
+                let sc = (eff as f64 + ctx as f64) / 10_000.0 - DICT_LOG10_OFFSET;
+                found.push((sc, i, eff));
+            }
+            if postings_scanned > 6_000 || found.len() >= 200 {
+                break;
+            }
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        found.truncate(80);
+        let _ = digits_len;
+        found
+    }
+
     #[inline]
     fn read_u32_off(&self, off: usize) -> u32 {
         u32::from_le_bytes(self.buf[off..off + 4].try_into().unwrap())
@@ -2545,44 +2640,54 @@ impl ImeDict {
         seen: &HashSet<String>,
         max_out: usize,
     ) -> Vec<Candidate> {
-        let mut found: Vec<(u32, usize, usize)> = Vec::new(); // (eff, idx, extra_digits)
+        let mut found: Vec<(u32, usize)> = Vec::new(); // (rank_score, idx)
         if clean_digits.len() < 2 {
             return Vec::new();
         }
         let keys = self.t9_keys();
         let lo = keys.partition_point(|k| self.key_bytes(k) < clean_digits.as_bytes());
-        let hi = (lo + 160).min(keys.len());
-        for key in &keys[lo..hi] {
+        let mut p_scanned = 0usize;
+        for key in &keys[lo..] {
             let kb = self.key_bytes(key);
             if !kb.starts_with(clean_digits.as_bytes()) {
                 break;
             }
             let extra = kb.len().saturating_sub(clean_digits.len());
-            if extra == 0 || extra > 14 {
+            if extra == 0 || extra > 18 {
                 continue;
             }
             let ps = key.post_start as usize;
             let pe = (ps + key.post_len as usize).min(self.t9_postings().len());
-            for &id in &self.t9_postings()[ps..pe.min(ps + 4)] {
+            p_scanned += 1;
+            for &id in &self.t9_postings()[ps..pe.min(ps + 6)] {
+                p_scanned += 1;
                 let i = id as usize;
                 let py = self.entry_pinyin(i);
                 if py.contains(' ') && matches_entry_pins(py, clean_pins, false) {
-                    found.push((self.entries()[i].freq, i, extra));
+                    let eff = self.effective_score_idx(i);
+                    // Penalize distant completions (librime-style completion penalty) so near,
+                    // high-frequency continuations lead far-away high-freq phrases.
+                    let dist_pen = (extra as u32).saturating_mul(if self.is_log_prob_scale { 600 } else { 400 });
+                    let rank_score = eff.saturating_sub(dist_pen);
+                    found.push((rank_score, i));
                 }
+                if p_scanned > 4_500 { break; }
             }
+            if p_scanned > 4_500 { break; }
         }
-        found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
+        found.sort_by(|a, b| b.0.cmp(&a.0));
         let mut out = Vec::new();
-        for (_, i, _) in found {
+        let mut seen_pref: HashSet<&str> = HashSet::new();
+        for (_, i) in found {
             let w = self.entry_word(i);
-            if seen.contains(w) {
+            if seen.contains(w) || !seen_pref.insert(w) {
                 continue;
             }
             out.push(Candidate {
                 text: w.to_string(),
                 pinyin: self.entry_pinyin(i).to_string(),
                 consumed_digits: digits_len,
-                score: self.entries()[i].freq,
+                score: self.effective_score_idx(i),
             });
             if out.len() >= max_out {
                 break;
@@ -2675,7 +2780,7 @@ impl ImeDict {
                 words: vec![w],
                 last_wid: self.word_id(w),
                 prev2_wid: prev_word.and_then(|pw| self.word_id(pw)),
-                score: 0.8 * (freq as f64 / 10_000.0 - 12.0),
+                score: 0.8 * (freq as f64 / 10_000.0 - DICT_LOG10_OFFSET),
                 chars: w.chars().count(),
             })
             .collect();
@@ -2714,14 +2819,14 @@ impl ImeDict {
                 let last_word = *st.words.last().unwrap();
                 for (nid, tri_opt, bi_ll_raw) in succ {
                     let w = self.word_by_id(nid);
-                    if w.is_empty() || w == last_word || is_punctuation_only(w) {
+                    if w.is_empty() || w == last_word || is_punctuation_only(w) || st.words.contains(&w) {
                         continue;
                     }
                     if st.words.len() >= 2 && st.words[st.words.len() - 2] == w {
                         continue;
                     }
                     let mf = self.word_keys().get(nid as usize).map(|wk| wk.max_freq).unwrap_or(62_000);
-                    let uni_ll = mf as f64 / 10_000.0 - 12.0;
+                    let uni_ll = mf as f64 / 10_000.0 - DICT_LOG10_OFFSET;
                     let uni_p = 10f64.powf(uni_ll).max(1e-12);
                     let bi_p = if bi_ll_raw != 0.0 || tri_opt.is_none() {
                         10f64.powf(bi_ll_raw).max(0.0)
@@ -2775,6 +2880,9 @@ impl ImeDict {
         let mut out = Vec::new();
         let mut seen_text: HashSet<String> = HashSet::new();
         for (rank_sc, ws) in finished {
+            if !ws.iter().all(|w| self.word_freq(w).unwrap_or(60_000) >= 48_000) {
+                continue;
+            }
             let text: String = ws.iter().copied().collect();
             if text.chars().count() < 6 || !seen_text.insert(text.clone()) {
                 continue;
@@ -2979,7 +3087,7 @@ impl ImeDict {
                             continue;
                         }
                         let step_score = if self.is_log_prob_scale {
-                            let unigram_ll = (eff_score as f64) / 10000.0 - 12.0;
+                            let unigram_ll = (eff_score as f64) / 10000.0 - DICT_LOG10_OFFSET;
                             let word_penalty = if syl_cnt <= 1 { -0.75 } else { -0.12 };
                             let trans_ll = if prev.word.is_empty() {
                                 unigram_ll
@@ -3113,7 +3221,7 @@ impl ImeDict {
                     }
                 }
                 if let Some((end, w, py, ef, syls)) = best {
-                    chain.push((cur_pos, end, w, py, self.word_id(w), ef as f64 / 10_000.0 - 12.0, syls as u16));
+                    chain.push((cur_pos, end, w, py, self.word_id(w), ef as f64 / 10_000.0 - DICT_LOG10_OFFSET, syls as u16));
                     cur_pos = end;
                 } else {
                     break;
@@ -3383,6 +3491,98 @@ fn pinyin_fuzzy_matches_digits(
 ) -> bool {
     let opts: Vec<Vec<String>> = py.split(' ').map(syllable_fuzzy_t9_options).collect();
     match_syl_t9_segments(&opts, 0, target_digits, 0, required_boundaries)
+}
+
+/// Checks whether `py` syllables match a partial-syllable segmentation of `clean_digits`:
+/// non-last syllables match their full T9 digit span; last syllable matches the remaining
+/// digit prefix (and pin letters if present) and extends beyond the typed partial segment.
+fn py_matches_seg_mix(
+    py: &str,
+    clean_digits: &str,
+    clean_pins: &[Option<char>],
+    full_next: &[Vec<usize>],
+    required_boundaries: &[usize],
+) -> bool {
+    let syls: Vec<&str> = py.split(' ').collect();
+    let n = clean_digits.len();
+    let k = syls.len();
+    if k < 2 || n < 2 {
+        return false;
+    }
+    // DP states (syl_idx, digit_pos) -> bool computed with memoization via visited Vec.
+    let mut memo: Vec<Option<bool>> = vec![None; (k + 1) * (n + 1)];
+    fn dfs(
+        si: usize,
+        pos: usize,
+        k: usize,
+        n: usize,
+        syls: &[&str],
+        clean_digits: &str,
+        clean_pins: &[Option<char>],
+        full_next: &[Vec<usize>],
+        required_boundaries: &[usize],
+        memo: &mut [Option<bool>],
+    ) -> bool {
+        if si >= k { return pos == n; }
+        if pos >= n { return false; }
+        let m_idx = si * (n + 1) + pos;
+        if let Some(v) = memo[m_idx] { return v; }
+        // Bounds check key before storing false default to avoid cycles (DAG pos strictly increases anyway).
+        memo[m_idx] = Some(false);
+        if si + 1 == k {
+            // Last syllable: partial (or exact) prefix of remaining digits, must be non-empty and
+            // must not cross manual boundary; must be genuinely partial if letter pins present.
+            if required_boundaries.iter().any(|&b| b > pos && b < n) {
+                memo[m_idx] = Some(false);
+                return false;
+            }
+            let rem = &clean_digits[pos..n];
+            let s_t9 = pinyin_to_t9_digits(syls[si]);
+            let digit_prefix_ok = s_t9.starts_with(rem);
+            let pins = &clean_pins[pos..n.min(clean_pins.len())];
+            let mut letter_prefix_ok = true;
+            for (ch, pin_opt) in syls[si].chars().zip(pins.iter()) {
+                if let Some(req) = pin_opt {
+                    if ch != *req { letter_prefix_ok = false; break; }
+                }
+            }
+            let partial_len_ok = if pins.iter().any(|p| p.is_some()) {
+                // Typed letters count in last segment equals number of digits in remaining span.
+                syls[si].chars().count() > pins.len().max(rem.len())
+            } else {
+                s_t9.len() > rem.len()
+            };
+            let ok = digit_prefix_ok && letter_prefix_ok && partial_len_ok;
+            memo[m_idx] = Some(ok);
+            return ok;
+        }
+        // Non-last syllable: must consume a full syllable span ending before n and before last partial.
+        let s_t9 = pinyin_to_t9_digits(syls[si]);
+        for &end in &full_next[pos] {
+            if end >= n { continue; }
+            if end - pos != s_t9.len() { continue; }
+            if clean_digits[pos..end] != s_t9 { continue; }
+            if required_boundaries.iter().any(|&b| b > pos && b < end) { continue; }
+            // Pins exact match on this span's letters.
+            let pins = &clean_pins[pos..end.min(clean_pins.len())];
+            if !syl_letters_match_pins(syls[si], pins) { continue; }
+            if dfs(si + 1, end, k, n, syls, clean_digits, clean_pins, full_next, required_boundaries, memo) {
+                memo[m_idx] = Some(true);
+                return true;
+            }
+        }
+        false
+    }
+    dfs(0, 0, k, n, &syls, clean_digits, clean_pins, full_next, required_boundaries, &mut memo)
+}
+
+fn syl_letters_match_pins(syl: &str, pins: &[Option<char>]) -> bool {
+    for (ch, pin) in syl.chars().zip(pins.iter()) {
+        if let Some(req) = pin {
+            if ch != *req { return false; }
+        }
+    }
+    true
 }
 
 fn parse_digits_boundaries_pins(
@@ -4103,5 +4303,38 @@ mod lexicon_coverage_regression_tests {
             assert_eq!(jp_res.candidates.first().map(|c| c.text.as_str()), Some(word),
                 "jianpin for {} should be #1, got {:?}", word, jp_res.candidates.iter().map(|c| &c.text).collect::<Vec<_>>());
         }
+    }
+}
+
+#[cfg(test)]
+mod reported_bad_case_tests {
+    use super::*;
+
+    fn dict() -> ImeDict {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../android/app/src/main/assets/dict/ime_dict.bin");
+        ImeDict::from_binary(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn reported_4269_haoxiang_and_x_candidates_and_no_cold_idiom_flood() {
+        let d = dict();
+        // 26-key jianquan mix "haox" -> T9 digits 4269, pins h,a,o,x.
+        let r26 = d.lookup_with_constraints("4269", &[], &[Some('h'), Some('a'), Some('o'), Some('x')], 20);
+        println!("26 'haox' top8: {:?}", r26.candidates.iter().take(8).map(|c| c.text.as_str()).collect::<Vec<_>>());
+        assert!(r26.candidates.iter().take(2).any(|c| c.text == "好像"), "haox expected 好像 in top2: {:?}", r26.candidates.iter().take(8).map(|c| &c.text).collect::<Vec<_>>());
+        assert!(!r26.candidates.iter().take(5).any(|c| c.text == "何彼襛矣" || c.text == "国步灭资"), "cold idioms in top5");
+
+        // T9 digits 4269 without pins -> 好像 should also be visible in top-5 and cold idioms excluded.
+        let rt9 = d.lookup("4269", None, 20);
+        println!("T9 4269 top8: {:?}", rt9.candidates.iter().take(8).map(|c| c.text.as_str()).collect::<Vec<_>>());
+        assert!(rt9.candidates.iter().take(5).any(|c| c.text == "好像"), "T9 4269 expected 好像 in top5");
+        assert!(!rt9.candidates.iter().take(5).any(|c| c.text == "何彼襛矣" || c.text == "国步灭资"), "T9 cold idioms in top5");
+
+        // 26-key single letter 'x' should produce x-initial common characters.
+        let rx = d.lookup_with_constraints("9", &[], &[Some('x')], 20);
+        println!("26 'x' top8: {:?}", rx.candidates.iter().take(8).map(|c| (&c.text, c.pinyin.as_str())).collect::<Vec<_>>());
+        assert!(rx.candidates.iter().take(5).any(|c| c.pinyin.starts_with('x')), "expected x-initial chars in top5");
+        assert!(rx.candidates.iter().take(12).any(|c| c.pinyin.starts_with('x')), "expected x chars present");
     }
 }

@@ -91,7 +91,17 @@ def line_batches(path: Path, batch_size: int = 20000):
 def main() -> None:
     t0 = time.time()
     pool = json.loads((CACHE / "lexicon_pool.json").read_text(encoding="utf-8"))
-    cand_words: set[str] = set(pool.get("lccc_ac_extra", []))
+    cand_words: set[str] = set()
+    src_dict = ROOT / "tools/rime_ice_cache/base.dict.yaml"
+    if not src_dict.is_file():
+        src_dict = CACHE / "rime_frost/base.dict.yaml"
+    if src_dict.is_file():
+        for line in src_dict.read_text(encoding="utf-8").splitlines():
+            cols = line.split("\t")
+            if len(cols) >= 3:
+                w = cols[0].strip()
+                if 2 <= len(w) <= 6 and all("一" <= ch <= "鿿" for ch in w):
+                    cand_words.add(w)
     for item in pool["items"]:
         w = item["word"]
         if len(w) >= 2 and all("一" <= ch <= "鿿" for ch in w):

@@ -5,13 +5,19 @@
 
 ## 1. 离线词库 `ime_dict.bin` 的词源
 
-`android/app/src/main/assets/dict/ime_dict.bin` 由 `tools/build_expanded_dict.py`（流水线：`build_lexicon_pool.py` → `collect_lccc_stats.py` / `collect_lccc_bigram_shards.py` → `build_expanded_dict.py`）将以下词表与口语统计融合编译而成。作为包含 rime-ice 衍生物的编译词库，`ime_dict.bin` 按 **GPL-3.0** 授权提供，其完整许可证文本见 `licenses/GPL-3.0.txt`，生成脚本见本仓库 `tools/build_binary_dict.py`、`tools/import_rime_ice.py`、`tools/build_spoken_bigram.py`。
+`android/app/src/main/assets/dict/ime_dict.bin` 由 `tools/build_expanded_dict.py`（流水线：`build_lexicon_pool.py` → `collect_lccc_stats.py` / `collect_lccc_bigram_shards.py` → `build_expanded_dict.py`）将以下词表与口语统计融合编译而成。作为包含 rime-frost 衍生物的编译词库，`ime_dict.bin` 按 **GPL-3.0** 授权提供，其完整许可证文本见 `licenses/GPL-3.0.txt`，生成脚本见本仓库 `tools/build_lexicon_pool.py`、`tools/build_expanded_dict.py`、`tools/build_binary_dict.py`（提供二进制格式与音节表常量）。
+
+### rime-frost（白霜拼音）
+- 来源：<https://github.com/gaboolic/rime-frost>
+- 对应快照 commit：`9b3988029f118b170af9e34b62d5112f6d82dd07`
+- 许可证：**GPL-3.0**（完整文本见 `licenses/GPL-3.0.txt`；白霜词表源自雾凇拼音体系，亦包含 rime-ice 上游衍生物）
+- 用途：`base.dict.yaml` 词条/拼音/重构词频与 `8105.dict.yaml` 字频，作为 `ime_dict.bin` 主词表与拼音词频的基础（与白霜字频分别按词/字同 LCCC 口语统计线性混合），并用于剔除过冷词条；补充少量 LCCC 原生分词中高频但白霜未收的口语词。
+- 对应源码/获取方式：可从上游仓库下载对应 commit 的 `.dict.yaml` 原始文件放入 `tools/corpus_cache/rime_frost/`，再运行上述构建脚本生成 `ime_dict.bin`。
 
 ### rime-ice（雾凇拼音）
 - 来源：<https://github.com/iDvel/rime-ice>
 - 许可证：**GPL-3.0**（完整文本见 `licenses/GPL-3.0.txt`）
-- 用途：`8105.dict.yaml`、`base.dict.yaml` 等词表条目与拼音词频融合进 `ime_dict.bin` 及拼音词表；`tools/build_domain_packs.py` 亦参考其拼音标注。
-- 对应源码/获取方式：可从上游仓库下载对应 `.dict.yaml` 原始文件后运行上述构建脚本生成 `ime_dict.bin`。
+- 用途：白霜词表的词表体系上游；`tools/build_domain_packs.py` 参考其拼音标注生成领域扩展词库。
 
 
 
@@ -28,12 +34,12 @@
 ### chinese-poetry（古典诗词数据）
 - 来源：<https://github.com/chinese-poetry/chinese-poetry>
 - 许可证：**MIT License**（Copyright (c) 2016 JackeyGao；古诗词原文本身属于公有领域）
-- 用途：提取《唐诗三百首》《千家诗》《宋词三百首》《诗经》《论语》《增广贤文》《幼学琼林》中的 4～8 字经典诗句/格言短句，经 OpenCC 繁简转换后注音编入词库。
+- 用途：提取《唐诗三百首》《千家诗》《宋词三百首》《诗经》中的 4～7 字诗句短句，经 OpenCC 繁简转换后注音；按在 LCCC 口语语料中的出现次数分层赋权（名句高优先，无口语实证的冷僻诗句仅保留全拼可查的低权重，不占简拼前排）。
 
 ### chinese-xinhua（成语与歇后语数据）
 - 来源：<https://github.com/pwxcoo/chinese-xinhua>
 - 许可证：**MIT License**
-- 用途：`idiom.json` 成语词条及其词典注音、`xiehouyu.json` 歇后语前半句短句，经拼音规范化后编入词库。
+- 用途：`idiom.json` 成语词条及其词典注音（经拼音规范化并按口语/白霜证据做三级分层，仅常用前两层入词库）、`xiehouyu.json` 中有口语/词频实证的歇后语前半句短句。
 
 ### OpenCC 与 pypinyin（构建期转换工具，不分发进 APK）
 - OpenCC（`opencc-python-reimplemented`，Apache-2.0）：构建期将繁体诗句转换为简体。

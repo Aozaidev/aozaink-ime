@@ -100,8 +100,7 @@ def walk_paragraph_lists(obj, out: list[str]) -> None:
 
 def load_poem_clauses(cc: OpenCC) -> set[str]:
     names = [
-        "tang300.json", "qianjia.json", "songci300.json",
-        "shijing.json", "lunyu.json", "zengguang.json", "youxue.json",
+        "tang300.json", "qianjia.json", "songci300.json", "shijing.json",
     ]
     paras: list[str] = []
     for name in names:
@@ -111,7 +110,7 @@ def load_poem_clauses(cc: OpenCC) -> set[str]:
     out: set[str] = set()
     for line in joined.splitlines():
         for seg in HAN_ONLY_RE.split(line):
-            if 4 <= len(seg) <= 8:
+            if len(seg) in (4, 5, 6, 7):
                 out.add(seg)
     return out
 
@@ -163,7 +162,6 @@ def main() -> None:
 
     out = {
         "items": list(items.values()),
-        "lccc_ac_extra": [],
     }
     out_path = CACHE / "lexicon_pool.json"
     out_path.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
