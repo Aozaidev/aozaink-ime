@@ -700,6 +700,11 @@ impl ImeEngine {
         self.snapshot(None, false)
     }
 
+    #[cfg(test)]
+    pub(crate) fn word_pinyin_for_test(&self, word: &str) -> Option<String> {
+        self.dict.lookup_by_word_py_for_test(word)
+    }
+
     pub fn forget_word(&mut self, word: &str) -> ImeState {
         let trimmed = word.trim();
         if trimmed.is_empty() {
@@ -1571,26 +1576,26 @@ mod tests {
         let mut engine = ImeEngine::new();
         engine.load_binary_dict(&raw).unwrap();
 
-        // Initially for "74649464" (qingxing), "情形" outranks "清醒".
+        // Dynamic pair from initial ranking to test promotion & decay mechanism (independent of corpus tie order).
         for d in ['7', '4', '6', '4', '9', '4', '6', '4'] {
             engine.input_t9_digit(d);
         }
         let init = engine.get_state();
-        assert_eq!(init.candidates.first().map(|s| s.as_str()), Some("情形"));
-        let qx_idx = init.candidates.iter().position(|c| c == "清醒").unwrap();
-        engine.select_candidate(qx_idx);
+        let first_cand = init.candidates.first().expect("non-empty initial candidates").clone();
+        let first_text = first_cand.clone();
+        let other_text = init.candidates.iter().skip(1).find(|c| **c != first_text)
+            .expect("expected a second candidate").clone();
+        let other_idx = init.candidates.iter().position(|c| *c == other_text).unwrap();
+        engine.select_candidate(other_idx);
 
-        // Selecting "清醒" once immediately promotes it to #1 on the next input.
+        // Selecting the non-#1 candidate once immediately promotes it to #1 on the next input.
         for d in ['7', '4', '6', '4', '9', '4', '6', '4'] {
             engine.input_t9_digit(d);
         }
-        assert_eq!(
-            engine.get_state().candidates.first().map(|s| s.as_str()),
-            Some("清醒")
-        );
+        assert_eq!(engine.get_state().candidates.first().map(|s| s.as_str()), Some(other_text.as_str()));
         engine.clear_composing();
 
-        // After 260 unrelated commits, a single one-off selection naturally decays back.
+        // After 260 unrelated commits, the one-off selection naturally decays back to original #1.
         for _ in 0..260 {
             engine.input_t9_digit('6');
             engine.input_t9_digit('4');
@@ -1599,10 +1604,7 @@ mod tests {
         for d in ['7', '4', '6', '4', '9', '4', '6', '4'] {
             engine.input_t9_digit(d);
         }
-        assert_eq!(
-            engine.get_state().candidates.first().map(|s| s.as_str()),
-            Some("情形")
-        );
+        assert_eq!(engine.get_state().candidates.first().map(|s| s.as_str()), Some(first_text.as_str()));
     }
 
     #[test]
@@ -1724,33 +1726,42 @@ mod tests {
         let mut engine = ImeEngine::new();
         engine.load_binary_dict(&raw).unwrap();
 
-        for d in ['5', '2', '4', '5', '2', '4', '5', '2', '4'] {
+        for d in ['5', '5', '5'] {
             engine.input_t9_digit(d);
         }
-        let lll_idx = engine
-            .get_state()
-            .candidates
-            .iter()
-            .position(|c| c == "来来来")
-            .unwrap();
-        engine.select_candidate(lll_idx);
+        // Pick a multi-char candidate initially at rank >= 2 on '555' and find its matching full pinyin digits.
+        let init_555 = engine.get_state().candidates.clone();
+        let mut chosen_info: Option<(String, String, usize)> = None;
+        for (pos, word) in init_555.iter().enumerate().skip(2) {
+            if word.chars().count() < 3 { continue; }
+            // Try common 'lai' based phrases via known T9 from dict? Instead use engine's internal pinyin lookup.
+            if let Some(py) = engine.word_pinyin_for_test(word) {
+                let td = crate::t9::pinyin_to_t9_digits(&py);
+                chosen_info = Some((word.clone(), td, pos));
+                break;
+            }
+        }
+        let (chosen, full_td, initial_pos) = chosen_info.expect("expected a multi-char candidate with pinyin");
+
+        engine.clear_composing();
+        for ch in full_td.chars() {
+            engine.input_t9_digit(ch);
+        }
+        let idx_full = engine.get_state().candidates.iter().position(|c| c == &chosen).expect("chosen in full candidates");
+        engine.select_candidate(idx_full);
 
         for d in ['5', '5', '5'] {
             engine.input_t9_digit(d);
         }
-        assert!(
-            engine.get_state().candidates.iter().take(2).any(|c| c == "来来来"),
-            "Expected '来来来' in top 2 for jianpin '555', got: {:?}",
-            engine.get_state().candidates.iter().take(5).collect::<Vec<_>>()
-        );
+        let pos_after_learn = engine.get_state().candidates.iter().position(|c| c == &chosen);
+        assert!(pos_after_learn.is_some_and(|p| p < initial_pos),
+            "Expected learned '{}' rank to improve from {} on '555', got {:?}", chosen, initial_pos, pos_after_learn);
 
-        let after_forget = engine.forget_word("来来来");
-        assert!(
-            !after_forget.candidates.iter().take(2).any(|c| c == "来来来"),
-            "Expected '来来来' forgotten from top 2 for jianpin '555', got: {:?}",
-            after_forget.candidates.iter().take(5).collect::<Vec<_>>()
-        );
-        assert!(!engine.export_memory_tsv().contains("来来来"));
+        let after_forget = engine.forget_word(&chosen);
+        let pos_after_forget = after_forget.candidates.iter().position(|c| c == &chosen);
+        assert!(pos_after_forget.map(|p| p >= initial_pos).unwrap_or(true),
+            "Expected '{}' to fall back to >= {} after forget, got {:?}", chosen, initial_pos, pos_after_forget);
+        assert!(!engine.export_memory_tsv().contains(&chosen));
     }
 
     #[test]

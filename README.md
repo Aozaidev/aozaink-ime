@@ -1,7 +1,7 @@
 # Aozaink (`aozaink-ime`)
 
 > 离线优先、零联网权限、零大模型的 Android 输入法（Rust 核心 + Android 原生 IME）  
-> 当前版本：**`v0.5.39`**
+> 当前版本：**`v0.5.40`**
 
 ---
 
@@ -11,7 +11,7 @@
   - 9 键简拼索引、多段顺序音节锁定与精确字母锁定，支持长按四向滑选与 9 键表面直写手写并存。
   - 支持 26 键中文全拼输入，以及双向模糊音（`zh↔z`、`ch↔c`、`sh↔s`、`ang↔an`、`eng↔en`、`ing↔in`、`n↔l`、`f↔h`）。
 - **中英双语 26 键滑行输入（Swype）**：纯 Rust 推理引擎（模型权重闭源，官方 Release 内加密打包）。
-- **离线二进制词库与整句语言模型**：`rime-ice` + Fcitx5 `lm_sc.arpa` + 口语统计 Bigram 编译为 `ime_dict.bin`（明文随仓库提供，词库本身按 GPL-3.0 授权）。
+- **口语优先的大主词库与语言模型**：约 27 万主词条（内置全量常见成语、经典诗词短句、长俗语与口语词，默认全部开启且无需额外词包），融合 `rime-ice` 词表与 LCCC 口语词频统计（口语权重主导）及二元/三元统计 LM；成语/诗句支持全拼与简拼直达；支持基于 LM 的整句预测补全（输入少量字母也能给出整句候选）。`ime_dict.bin` 明文随仓库提供并按 GPL-3.0 授权。
 - **离线手写识别与离线语音识别**：纯 Rust 推理引擎（模型权重闭源，官方 Release 内加密打包）。
 - **运行时内存克制**：语音 Q4/Q8 权重保持量化态常驻内存（不整体膨胀为 F32），仅在矩阵计算时经复用缓冲反量化；拼音词库与手写共享同一份只读字节缓冲并零拷贝索引。
 - **日常效率与系统体验**：拼音表面手写、Emoji 候选与专栏、单手模式、离线剪贴板历史、快捷短语、符号面板、空格滑动光标、墨/宣纸墨双风格宿主界面并自动跟随系统主题。
@@ -73,7 +73,7 @@ gradle assembleRelease
 ### 4. 重建离线二进制词典（可选）
 如需从上游 `.dict.yaml` 和 ARPA 重新编译词库（下载来源见 `THIRD_PARTY_NOTICES.md`）：
 ```powershell
-python tools/build_binary_dict.py `
+python tools/build_expanded_dict.py  # 完整流水线见脚本头注释；旧的 RDIC v2 构建脚本 tools/build_binary_dict.py 仍保留
   tools/rime_ice_cache/8105.dict.yaml tools/rime_ice_cache/base.dict.yaml `
   --merge-tsv rust-core/data/pinyin_dict.tsv `
   --arpa tools/lm_cache/lccc_spoken.arpa `

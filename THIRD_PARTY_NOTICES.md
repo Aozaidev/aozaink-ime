@@ -5,7 +5,7 @@
 
 ## 1. 离线词库 `ime_dict.bin` 的词源
 
-`android/app/src/main/assets/dict/ime_dict.bin` 由 `tools/build_binary_dict.py` 将以下词表与语言模型统计融合编译而成。作为包含 rime-ice 衍生物的编译词库，`ime_dict.bin` 按 **GPL-3.0** 授权提供，其完整许可证文本见 `licenses/GPL-3.0.txt`，生成脚本见本仓库 `tools/build_binary_dict.py`、`tools/import_rime_ice.py`、`tools/build_spoken_bigram.py`。
+`android/app/src/main/assets/dict/ime_dict.bin` 由 `tools/build_expanded_dict.py`（流水线：`build_lexicon_pool.py` → `collect_lccc_stats.py` / `collect_lccc_bigram_shards.py` → `build_expanded_dict.py`）将以下词表与口语统计融合编译而成。作为包含 rime-ice 衍生物的编译词库，`ime_dict.bin` 按 **GPL-3.0** 授权提供，其完整许可证文本见 `licenses/GPL-3.0.txt`，生成脚本见本仓库 `tools/build_binary_dict.py`、`tools/import_rime_ice.py`、`tools/build_spoken_bigram.py`。
 
 ### rime-ice（雾凇拼音）
 - 来源：<https://github.com/iDvel/rime-ice>
@@ -13,16 +13,31 @@
 - 用途：`8105.dict.yaml`、`base.dict.yaml` 等词表条目与拼音词频融合进 `ime_dict.bin` 及拼音词表；`tools/build_domain_packs.py` 亦参考其拼音标注。
 - 对应源码/获取方式：可从上游仓库下载对应 `.dict.yaml` 原始文件后运行上述构建脚本生成 `ime_dict.bin`。
 
-### Fcitx5 / libime（`lm_sc.arpa`）
-- 来源：<https://github.com/fcitx/libime>
-- 许可证：**LGPL-2.1**（许可证文本见 `licenses/LGPL-2.1.txt`）
-- 用途：`lm_sc.arpa` 作为 `--arpa-anchor` 通用语言模型锚点参与词频平滑与条目校准（不单独打包分发原始 ARPA 文件）。
+
 
 ### LCCC-large（中文对话语料统计）
 - 来源：thu-coai / CDial-GPT，<https://github.com/thu-coai/CDial-GPT>
-- 上游声明：作者声明 LCCC 数据集**仅限科研用途**，本项目为非商业个人项目，仅使用其统计聚合词频（词频 1-gram / Bigram），不含原始对话文本。
+- 上游声明：作者声明 LCCC 数据集**仅限科研用途**，本项目为非商业个人项目，仅使用其统计聚合词频（1-gram / Bigram / Trigram 及重叠词串计数），不含原始对话文本。
 - 引用：Wang, Y., Ke, P., Zheng, Y., Huang, K., Jiang, Y., Zhu, X., & Huang, M. (2020). *A Large-Scale Chinese Short-Text Conversation Dataset*. NLPCC 2020. <https://arxiv.org/abs/2008.03946>
-- 用途：由 `tools/build_spoken_bigram.py` 统计生成口语 Bigram ARPA，作为 `--arpa` 主统计源融合进 `ime_dict.bin`。
+- 用途：由 `tools/collect_lccc_stats.py` 与 `tools/collect_lccc_bigram_shards.py` 统计口语词频与 N-gram 搭配（不混入 2012 新闻 LM），作为口语词频与语言模型的主导统计源。
+
+## 1b. 成语、诗词与歇后语词条来源
+
+扩充版主词库（`tools/build_expanded_dict.py` 编译）在主词库内直接纳入以下公开词条来源（原始 JSON 文件仅存于本地 `tools/corpus_cache/` 缓存，不进 git、不进安装包，仅编译后的二进制词库随包分发）：
+
+### chinese-poetry（古典诗词数据）
+- 来源：<https://github.com/chinese-poetry/chinese-poetry>
+- 许可证：**MIT License**（Copyright (c) 2016 JackeyGao；古诗词原文本身属于公有领域）
+- 用途：提取《唐诗三百首》《千家诗》《宋词三百首》《诗经》《论语》《增广贤文》《幼学琼林》中的 4～8 字经典诗句/格言短句，经 OpenCC 繁简转换后注音编入词库。
+
+### chinese-xinhua（成语与歇后语数据）
+- 来源：<https://github.com/pwxcoo/chinese-xinhua>
+- 许可证：**MIT License**
+- 用途：`idiom.json` 成语词条及其词典注音、`xiehouyu.json` 歇后语前半句短句，经拼音规范化后编入词库。
+
+### OpenCC 与 pypinyin（构建期转换工具，不分发进 APK）
+- OpenCC（`opencc-python-reimplemented`，Apache-2.0）：构建期将繁体诗句转换为简体。
+- pypinyin（MIT）：构建期为诗句/俗语注音。
 
 ## 2. 领域扩展词库 `ext_dicts/*.tsv`（THUOCL）
 
