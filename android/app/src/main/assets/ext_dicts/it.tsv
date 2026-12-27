@@ -784,7 +784,7 @@
 敏捷开发	min jie kai fa	56952
 引用数据类型	yin yong shu ju lei xing	56952
 保存图片	bao cun tu pian	56947
-运算符重载	yun suan fu chong zai	56945
+运算符重载	chong zai yun suan fu	56945
 面向过程	mian xiang guo cheng	56942
 匿名类	ni ming lei	56942
 放大缩小	fang da suo xiao	56942
@@ -7416,7 +7416,7 @@
 数字图书馆	shu zi tu shu guan	52410
 数据规范化	shu ju gui fan hua	52410
 磁条	ci tiao	52402
-上行链路	shang xing lian lu	52402
+上行链路	shang hang lian lu	52402
 滑动开关	hua dong kai guan	52402
 简单基础	jian dan ji chu	52402
 调和级数	tiao he ji shu	52402
@@ -8271,7 +8271,7 @@
 认证链	ren zheng lian	51694
 排序网络	pai xu wang luo	51694
 枚举进程	mei ju jin cheng	51694
-栅格数据	shan ge shu ju	51694
+栅格数据	zha ge shu ju	51694
 特征模型	te zheng mo xing	51694
 转向语句	zhuan xiang yu ju	51694
 输出脉冲	shu chu mai chong	51694
@@ -8445,7 +8445,7 @@
 教程推荐	jiao cheng tui jian	51557
 数字反转	shu zi fan zhuan	51557
 断开客户	duan kai ke hu	51557
-栅格系统	shan ge xi tong	51557
+栅格系统	zha ge xi tong	51557
 树形背包	shu xing bei bao	51557
 测试思想	ce shi si xiang	51557
 视频插件	shi pin cha jian	51557

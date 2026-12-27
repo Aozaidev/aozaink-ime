@@ -157,78 +157,6 @@ class PaperGridBackgroundDrawable(
     override fun getOpacity(): Int = PixelFormat.OPAQUE
 }
 
-class TrialPaperDrawable(
-    private val palette: HostPalette,
-    private val density: Float,
-    private var lineHeightPx: Float,
-    private var firstRuleY: Float,
-) : Drawable() {
-    private val fillPaint = Paint().apply { color = palette.well; style = Paint.Style.FILL }
-    private val rulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = palette.lineSoft
-        strokeWidth = (density * 0.75f).coerceAtLeast(1f)
-        style = Paint.Style.STROKE
-    }
-    private val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = palette.dash
-        style = Paint.Style.STROKE
-        strokeWidth = density
-        pathEffect = DashPathEffect(floatArrayOf(4f * density, 3f * density), 0f)
-    }
-    private val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = palette.redCorner
-        style = Paint.Style.STROKE
-        strokeWidth = 1.5f * density
-        strokeCap = Paint.Cap.BUTT
-        strokeJoin = Paint.Join.MITER
-    }
-    private val rectF = RectF()
-    private val path = Path()
-
-    fun setMetrics(lineHeightPx: Float, firstRuleY: Float) {
-        if (this.lineHeightPx != lineHeightPx || this.firstRuleY != firstRuleY) {
-            this.lineHeightPx = lineHeightPx
-            this.firstRuleY = firstRuleY
-            invalidateSelf()
-        }
-    }
-
-    override fun draw(canvas: Canvas) {
-        rectF.set(bounds)
-        canvas.drawRect(rectF, fillPaint)
-
-        var ly = rectF.top + firstRuleY
-        while (ly < rectF.bottom - 4f * density) {
-            canvas.drawLine(rectF.left, ly, rectF.right, ly, rulePaint)
-            ly += lineHeightPx
-        }
-
-        val insetHalf = density * 0.5f
-        rectF.inset(insetHalf, insetHalf)
-        canvas.drawRect(rectF, dashPaint)
-        rectF.inset(-insetHalf, -insetHalf)
-
-        val cornerInset = 7f * density
-        val arm = 11f * density
-        val l = rectF.left + cornerInset
-        val r = rectF.right - cornerInset
-        val t = rectF.top + cornerInset
-        val b = rectF.bottom - cornerInset
-
-        path.reset()
-        path.moveTo(l, t + arm); path.lineTo(l, t); path.lineTo(l + arm, t)
-        path.moveTo(r - arm, t); path.lineTo(r, t); path.lineTo(r, t + arm)
-        path.moveTo(l, b - arm); path.lineTo(l, b); path.lineTo(l + arm, b)
-        path.moveTo(r - arm, b); path.lineTo(r, b); path.lineTo(r, b - arm)
-        canvas.drawPath(path, cornerPaint)
-    }
-
-    override fun setAlpha(alpha: Int) {}
-    override fun setColorFilter(colorFilter: ColorFilter?) {}
-    @Deprecated("Deprecated in Java")
-    override fun getOpacity(): Int = PixelFormat.OPAQUE
-}
-
 class DashedLineDrawable(color: Int, dashPx: Float, gapPx: Float, strokePx: Float) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         this.color = color
@@ -252,33 +180,222 @@ class HostScrollView @JvmOverloads constructor(
     context: android.content.Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0,
-) : ScrollView(context, attrs, defStyleAttr) {
-    var scrollLocked: Boolean = false
+) : ScrollView(context, attrs, defStyleAttr)
 
-    override fun scrollTo(x: Int, y: Int) {
-        if (!scrollLocked) super.scrollTo(x, y)
+class HostFlowLayout @JvmOverloads constructor(
+    context: android.content.Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0,
+) : android.view.ViewGroup(context, attrs, defStyleAttr) {
+
+    private var hSpacePx = 0
+    private var vSpacePx = 0
+
+    fun setSpacing(horizontalPx: Int, verticalPx: Int) {
+        hSpacePx = horizontalPx
+        vSpacePx = verticalPx
+        requestLayout()
     }
 
-    fun forceScrollTo(x: Int, y: Int) {
-        super.scrollTo(x, y)
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val availW = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(1)
+        val wSpec = MeasureSpec.makeMeasureSpec(availW, MeasureSpec.AT_MOST)
+        val hSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        var lineW = 0
+        var lineH = 0
+        var totalH = 0
+        var maxLineW = 0
+        for (i in 0 until childCount) {
+            val c = getChildAt(i)
+            if (c.visibility == GONE) continue
+            c.measure(wSpec, hSpec)
+            val cw = c.measuredWidth
+            val ch = c.measuredHeight
+            if (lineW > 0 && lineW + hSpacePx + cw > availW) {
+                maxLineW = maxOf(maxLineW, lineW)
+                totalH += lineH + vSpacePx
+                lineW = 0
+                lineH = 0
+            }
+            if (lineW > 0) lineW += hSpacePx
+            lineW += cw
+            lineH = maxOf(lineH, ch)
+        }
+        maxLineW = maxOf(maxLineW, lineW)
+        totalH += lineH
+        val desiredW = maxLineW + paddingLeft + paddingRight
+        val desiredH = totalH + paddingTop + paddingBottom
+        val outW = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY) MeasureSpec.getSize(widthMeasureSpec) else desiredW
+        val outH = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) MeasureSpec.getSize(heightMeasureSpec) else desiredH
+        setMeasuredDimension(outW, outH)
     }
 
-    override fun requestChildRectangleOnScreen(
-        child: android.view.View,
-        rectangle: android.graphics.Rect,
-        immediate: Boolean,
-    ): Boolean {
-        if (scrollLocked) return true
-        return super.requestChildRectangleOnScreen(child, rectangle, immediate)
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val availW = (r - l - paddingLeft - paddingRight).coerceAtLeast(1)
+        var curX = 0
+        var curY = paddingTop
+        var lineH = 0
+        for (i in 0 until childCount) {
+            val c = getChildAt(i)
+            if (c.visibility == GONE) continue
+            val cw = c.measuredWidth
+            val ch = c.measuredHeight
+            if (curX > 0 && curX + hSpacePx + cw > availW) {
+                curX = 0
+                curY += lineH + vSpacePx
+                lineH = 0
+            }
+            if (curX > 0) curX += hSpacePx
+            c.layout(paddingLeft + curX, curY, paddingLeft + curX + cw, curY + ch)
+            curX += cw
+            lineH = maxOf(lineH, ch)
+        }
+    }
+}
+
+class NotchedUnionCardDrawable(
+    fillColor: Int,
+    private val strokeColor: Int,
+    private val radiusPx: Float,
+    strokePx: Float,
+    private val notchDepthPx: Float,
+    private val notchHalfHeightPx: Float,
+) : Drawable() {
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = fillColor
+    }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = strokePx
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+        color = strokeColor
+    }
+    private val tailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = strokePx
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val path = Path()
+    private val rect = RectF()
+    private var leftTailShader: LinearGradient? = null
+    private var rightTailShader: LinearGradient? = null
+    private var cachedL = Float.NaN
+    private var cachedR = Float.NaN
+    private var cachedNy = Float.NaN
+
+    var notchY: Float = -1f
+        set(value) {
+            if (kotlin.math.abs(field - value) > 0.5f) {
+                field = value
+                invalidateSelf()
+            }
+        }
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.isEmpty) return
+        val inset = strokePaint.strokeWidth * 0.5f
+        val l = b.left + inset
+        val t = b.top + inset
+        val r = b.right - inset
+        val bt = b.bottom - inset
+        if (r <= l || bt <= t) return
+
+        val rad = radiusPx.coerceAtMost(minOf(r - l, bt - t) * 0.45f)
+        val ny = notchY
+        val nh = notchHalfHeightPx
+        val nd = notchDepthPx.coerceAtMost((r - l) * 0.12f)
+        val hasNotch = ny > t + rad + nh + 2f && ny < bt - rad - nh - 2f
+
+        path.reset()
+        if (!hasNotch) {
+            rect.set(l, t, r, bt)
+            path.addRoundRect(rect, rad, rad, Path.Direction.CW)
+        } else {
+            path.moveTo(l, t + rad)
+            path.quadTo(l, t, l + rad, t)
+            path.lineTo(r - rad, t)
+            path.quadTo(r, t, r, t + rad)
+
+            // Right edge smooth inward waist-pinch (<)
+            path.lineTo(r, ny - nh)
+            path.cubicTo(
+                r, ny - nh * 0.44f,
+                r - nd * 0.55f, ny - nh * 0.15f,
+                r - nd, ny,
+            )
+            path.cubicTo(
+                r - nd * 0.55f, ny + nh * 0.15f,
+                r, ny + nh * 0.44f,
+                r, ny + nh,
+            )
+
+            path.lineTo(r, bt - rad)
+            path.quadTo(r, bt, r - rad, bt)
+            path.lineTo(l + rad, bt)
+            path.quadTo(l, bt, l, bt - rad)
+
+            // Left edge smooth inward waist-pinch (>)
+            path.lineTo(l, ny + nh)
+            path.cubicTo(
+                l, ny + nh * 0.44f,
+                l + nd * 0.55f, ny + nh * 0.15f,
+                l + nd, ny,
+            )
+            path.cubicTo(
+                l + nd * 0.55f, ny - nh * 0.15f,
+                l, ny - nh * 0.44f,
+                l, ny - nh,
+            )
+            path.close()
+        }
+
+        canvas.drawPath(path, fillPaint)
+        canvas.drawPath(path, strokePaint)
+
+        if (hasNotch) {
+            val tailLen = nh
+            val lx0 = l + nd
+            val rx0 = r - nd
+            if (leftTailShader == null || rightTailShader == null || cachedL != l || cachedR != r || cachedNy != ny) {
+                cachedL = l
+                cachedR = r
+                cachedNy = ny
+                val aFull = Color.alpha(strokeColor)
+                val sr = Color.red(strokeColor)
+                val sg = Color.green(strokeColor)
+                val sb = Color.blue(strokeColor)
+                val tailColors = intArrayOf(
+                    Color.argb(aFull, sr, sg, sb),
+                    Color.argb((aFull * 0.42f).toInt(), sr, sg, sb),
+                    Color.argb(0, sr, sg, sb),
+                )
+                val tailStops = floatArrayOf(0f, 0.45f, 1f)
+                leftTailShader = LinearGradient(lx0, ny, lx0 + tailLen, ny, tailColors, tailStops, Shader.TileMode.CLAMP)
+                rightTailShader = LinearGradient(rx0, ny, rx0 - tailLen, ny, tailColors, tailStops, Shader.TileMode.CLAMP)
+            }
+            tailPaint.shader = leftTailShader
+            canvas.drawLine(lx0, ny, lx0 + tailLen, ny, tailPaint)
+            tailPaint.shader = rightTailShader
+            canvas.drawLine(rx0, ny, rx0 - tailLen, ny, tailPaint)
+        }
     }
 
-    override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean {
-        if (scrollLocked) return false
-        return super.onInterceptTouchEvent(ev)
+    override fun setAlpha(alpha: Int) {
+        fillPaint.alpha = alpha
+        strokePaint.alpha = alpha
+        tailPaint.alpha = alpha
     }
 
-    override fun onTouchEvent(ev: android.view.MotionEvent): Boolean {
-        if (scrollLocked) return false
-        return super.onTouchEvent(ev)
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        fillPaint.colorFilter = colorFilter
+        strokePaint.colorFilter = colorFilter
+        tailPaint.colorFilter = colorFilter
     }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }

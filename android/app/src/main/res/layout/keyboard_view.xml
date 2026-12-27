@@ -172,20 +172,26 @@
                 android:orientation="horizontal"
                 android:visibility="gone">
 
-                <HorizontalScrollView
-                    android:id="@+id/hsvCandidates"
+                <FrameLayout
+                    android:id="@+id/candidateStripFrame"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
-                    android:layout_weight="1"
-                    android:scrollbars="none">
+                    android:layout_weight="1">
 
-                    <LinearLayout
-                        android:id="@+id/candidateContainer"
-                        android:layout_width="wrap_content"
+                    <HorizontalScrollView
+                        android:id="@+id/hsvCandidates"
+                        android:layout_width="match_parent"
                         android:layout_height="match_parent"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal" />
-                </HorizontalScrollView>
+                        android:scrollbars="none">
+
+                        <LinearLayout
+                            android:id="@+id/candidateContainer"
+                            android:layout_width="wrap_content"
+                            android:layout_height="match_parent"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal" />
+                    </HorizontalScrollView>
+                </FrameLayout>
 
                 <View
                     android:id="@+id/divStripExpand"
@@ -200,6 +206,78 @@
                     android:contentDescription="展开更多候选"
                     android:src="@drawable/ic_chevron_right"
                     android:visibility="gone" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/clipHeaderBar"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <ImageButton
+                    android:id="@+id/btnClipHeaderLeft"
+                    android:layout_width="44dp"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/borderless_item_bg"
+                    android:contentDescription="返回"
+                    android:padding="7dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_chevron_left"
+                    android:stateListAnimator="@null" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:id="@+id/clipTabGroup"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:padding="2dp">
+
+                        <TextView
+                            android:id="@+id/clipTabClip"
+                            android:layout_width="wrap_content"
+                            android:layout_height="match_parent"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingHorizontal="14dp"
+                            android:text="剪贴板"
+                            android:textSize="12.5sp" />
+
+                        <TextView
+                            android:id="@+id/clipTabPhrase"
+                            android:layout_width="wrap_content"
+                            android:layout_height="match_parent"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingHorizontal="14dp"
+                            android:text="常用语"
+                            android:textSize="12.5sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <ImageButton
+                    android:id="@+id/btnClipHeaderSelect"
+                    android:layout_width="44dp"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="4dp"
+                    android:background="@drawable/borderless_item_bg"
+                    android:contentDescription="全选"
+                    android:padding="7dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_select"
+                    android:stateListAnimator="@null" />
             </LinearLayout>
         </FrameLayout>
 
@@ -740,7 +818,7 @@
                     android:focusable="false" />
             </FrameLayout>
 
-            <!-- Row 4: [符] [,] [Space] [.] [中/En] [Return] -->
+            <!-- Row 4: [符] [123] [,] [Space] [.] [中/En] [Return] -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
@@ -750,20 +828,27 @@
                 <Button
                     android:id="@+id/btnEnSym"
                     style="@style/KbActionKey"
-                    android:layout_weight="1.3"
+                    android:layout_weight="1.15"
                     android:text="符" />
+
+                <Button
+                    android:id="@+id/btnEnNum"
+                    style="@style/KbActionKey"
+                    android:layout_weight="1.15"
+                    android:text="123"
+                    android:textSize="14dp" />
 
                 <Button
                     android:id="@+id/btnEnComma"
                     style="@style/KbActionKey"
-                    android:layout_weight="0.9"
+                    android:layout_weight="0.85"
                     android:text=","
                     android:textSize="18dp" />
 
                 <ImageButton
                     android:id="@+id/btnEnSpace"
                     style="@style/KbKeyBase"
-                    android:layout_weight="3.6"
+                    android:layout_weight="3.1"
                     android:contentDescription="空格，长按语音输入"
                     android:padding="4dp"
                     android:scaleType="centerInside"
@@ -772,20 +857,20 @@
                 <Button
                     android:id="@+id/btnEnPeriod"
                     style="@style/KbActionKey"
-                    android:layout_weight="0.9"
+                    android:layout_weight="0.85"
                     android:text="."
                     android:textSize="18dp" />
 
                 <Button
                     android:id="@+id/btnEnLang"
                     style="@style/KbActionKey"
-                    android:layout_weight="1.25"
+                    android:layout_weight="1.2"
                     android:text="中/En" />
 
                 <ImageButton
                     android:id="@+id/btnEnEnter"
                     style="@style/KbReturnKey"
-                    android:layout_weight="1.45"
+                    android:layout_weight="1.35"
                     android:contentDescription="回车"
                     android:src="@drawable/ic_return" />
             </LinearLayout>
@@ -1031,12 +1116,13 @@
             android:visibility="gone">
 
             <ScrollView
+                android:id="@+id/clipboardScroll"
                 android:layout_width="match_parent"
-                android:layout_height="0dp"
+                android:layout_height="match_parent"
                 android:layout_margin="2.5dp"
-                android:layout_weight="3"
                 android:background="@drawable/sidebar_well_bg"
-                android:scrollbars="vertical">
+                android:overScrollMode="never"
+                android:scrollbars="none">
 
                 <LinearLayout
                     android:id="@+id/clipboardListContainer"
@@ -1044,25 +1130,6 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical" />
             </ScrollView>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_weight="1"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnClipBack"
-                    style="@style/KbActionKey"
-                    android:layout_weight="1"
-                    android:text="返回" />
-
-                <Button
-                    android:id="@+id/btnClipClear"
-                    style="@style/KbActionKey"
-                    android:layout_weight="1"
-                    android:text="清空" />
-            </LinearLayout>
         </LinearLayout>
 
         <!-- ================================================================ -->
@@ -1155,108 +1222,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:text="拼音"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="11.5dp" />
-                    </LinearLayout>
-                    <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                    <LinearLayout
-                        android:id="@+id/tileSetEnglish"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/borderless_item_bg"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="vertical">
-                        <ImageView
-                            android:layout_width="20dp"
-                            android:layout_height="20dp"
-                            android:src="@drawable/ic_shift_active"
-                            android:tint="@color/text_primary" />
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="英文"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="11.5dp" />
-                    </LinearLayout>
-                </LinearLayout>
-
-                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-
-                <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
-                    <LinearLayout
-                        android:id="@+id/tileSetCand"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/borderless_item_bg"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="vertical">
-                        <ImageView
-                            android:layout_width="20dp"
-                            android:layout_height="20dp"
-                            android:src="@drawable/ic_emoji"
-                            android:tint="@color/text_primary" />
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="候选"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="11.5dp" />
-                    </LinearLayout>
-                    <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                    <LinearLayout
-                        android:id="@+id/tileSetVoice"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/borderless_item_bg"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="vertical">
-                        <ImageView
-                            android:layout_width="22dp"
-                            android:layout_height="20dp"
-                            android:scaleType="centerInside"
-                            android:src="@drawable/ic_spacebar_mic"
-                            android:tint="@color/text_primary" />
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="语音"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="11.5dp" />
-                    </LinearLayout>
-                    <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                    <LinearLayout
-                        android:id="@+id/tileSetMemory"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/borderless_item_bg"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="vertical">
-                        <ImageView
-                            android:layout_width="20dp"
-                            android:layout_height="20dp"
-                            android:src="@drawable/ic_clipboard"
-                            android:tint="@color/text_primary" />
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="词库"
+                            android:text="输入"
                             android:textColor="@color/text_secondary"
                             android:textSize="11.5dp" />
                     </LinearLayout>
@@ -1285,6 +1251,106 @@
                             android:textSize="11.5dp" />
                     </LinearLayout>
                 </LinearLayout>
+
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
+
+                <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+                    <LinearLayout
+                        android:id="@+id/tileSetClipboard"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@drawable/borderless_item_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="vertical">
+                        <ImageView
+                            android:layout_width="20dp"
+                            android:layout_height="20dp"
+                            android:src="@drawable/ic_clipboard"
+                            android:tint="@color/text_primary" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="剪贴板"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5dp" />
+                    </LinearLayout>
+                    <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
+                    <LinearLayout
+                        android:id="@+id/tileSetMemory"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@drawable/borderless_item_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="vertical">
+                        <ImageView
+                            android:layout_width="20dp"
+                            android:layout_height="20dp"
+                            android:src="@drawable/ic_dict"
+                            android:tint="@color/text_primary" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="词库"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5dp" />
+                    </LinearLayout>
+                    <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
+                    <LinearLayout
+                        android:id="@+id/tileSetCommonPhrase"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@drawable/borderless_item_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="vertical">
+                        <ImageView
+                            android:layout_width="20dp"
+                            android:layout_height="20dp"
+                            android:src="@drawable/ic_phrase"
+                            android:tint="@color/text_primary" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="常用语"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5dp" />
+                    </LinearLayout>
+                    <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
+                    <LinearLayout
+                        android:id="@+id/tileSetMore"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@drawable/borderless_item_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="vertical">
+                        <ImageView
+                            android:layout_width="20dp"
+                            android:layout_height="20dp"
+                            android:src="@drawable/ic_open_app"
+                            android:tint="@color/text_primary" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="更多"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5dp" />
+                    </LinearLayout>
+                </LinearLayout>
             </LinearLayout>
 
             <!-- Category Sub-Pages (1-3 compact rows, no long scroll) -->
@@ -1299,195 +1365,11 @@
                 android:scrollbars="none"
                 android:visibility="gone">
 
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
-
-                    <LinearLayout android:id="@+id/subAppearance" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="3dp" android:text="外观主题" android:textColor="@color/text_muted" android:textSize="10.5dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optThemeAuto" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="自动" android:textColor="@color/text_primary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optThemeDark" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="深色" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optThemeLight" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="浅色" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                        </LinearLayout>
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="3dp" android:text="键盘高度" android:textColor="@color/text_muted" android:textSize="10.5dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optHeightLow" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="紧凑" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optHeightMid" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="标准" android:textColor="@color/text_primary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optHeightHigh" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="加高" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                        </LinearLayout>
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="3dp" android:text="字体大小（候选与按键）" android:textColor="@color/text_muted" android:textSize="10.5dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optFontSmall" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="小" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optFontMid" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="中" android:textColor="@color/text_primary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optFontLarge" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="大" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <LinearLayout android:id="@+id/subKeys" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="3dp" android:text="按键振动" android:textColor="@color/text_muted" android:textSize="10.5dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optHapticOff" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="关" android:textColor="@color/text_primary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optHapticLight" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="轻" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optHapticMedium" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="中" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optHapticStrong" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="强" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                        </LinearLayout>
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="3dp" android:text="九键上滑" android:textColor="@color/text_muted" android:textSize="10.5dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:orientation="horizontal">
-                            <LinearLayout android:id="@+id/optFlickPinyin" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:orientation="vertical">
-                                <TextView android:id="@+id/tvOptFlickPinyinTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="锁拼音" android:textColor="@color/text_primary" android:textSize="13.5dp" />
-                            </LinearLayout>
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <LinearLayout android:id="@+id/optFlickEnglish" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:orientation="vertical">
-                                <TextView android:id="@+id/tvOptFlickEnglishTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="输英文" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                            </LinearLayout>
-                        </LinearLayout>
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="3dp" android:text="手写停顿" android:textColor="@color/text_muted" android:textSize="10.5dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optHwSpeedFast" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="快" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optHwSpeedNormal" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="适中" android:textColor="@color/text_primary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optHwSpeedSlow" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="慢" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <LinearLayout android:id="@+id/subPinyin" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="3dp" android:text="模糊音" android:textColor="@color/text_muted" android:textSize="10.5dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optFuzzyOn" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="开" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optFuzzyOff" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="关" android:textColor="@color/text_primary" android:textSize="13.5dp" />
-                        </LinearLayout>
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="3dp" android:text="九键面手写" android:textColor="@color/text_muted" android:textSize="10.5dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optT9HwOn" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="开" android:textColor="@color/text_primary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optT9HwOff" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="关" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                        </LinearLayout>
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="3dp" android:text="中文滑行输入" android:textColor="@color/text_muted" android:textSize="10.5dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optZhSwypeOn" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="开" android:textColor="@color/text_primary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optZhSwypeOff" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="关" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <LinearLayout android:id="@+id/subEnglish" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="3dp" android:text="自动大写" android:textColor="@color/text_muted" android:textSize="10.5dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optEnAutoCapOn" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="开" android:textColor="@color/text_primary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optEnAutoCapOff" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="关" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                        </LinearLayout>
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="3dp" android:text="拼写纠错" android:textColor="@color/text_muted" android:textSize="10.5dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optEnSpellOn" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="开" android:textColor="@color/text_primary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optEnSpellOff" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="关" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                        </LinearLayout>
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="3dp" android:text="英文滑行输入" android:textColor="@color/text_muted" android:textSize="10.5dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optEnSwypeOn" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="开" android:textColor="@color/text_primary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optEnSwypeOff" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="关" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <LinearLayout android:id="@+id/subCand" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="4dp" android:text="Emoji 候选" android:textColor="@color/text_muted" android:textSize="11dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optEmojiCandOn" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="开" android:textColor="@color/text_primary" android:textSize="14dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optEmojiCandOff" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="关" android:textColor="@color/text_secondary" android:textSize="14dp" />
-                        </LinearLayout>
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="4dp" android:text="英文双击空格句号" android:textColor="@color/text_muted" android:textSize="11dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optDoubleSpaceOn" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="开" android:textColor="@color/text_primary" android:textSize="14dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optDoubleSpaceOff" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="关" android:textColor="@color/text_secondary" android:textSize="14dp" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <LinearLayout android:id="@+id/subVoice" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="4dp" android:text="长按空格语音输入" android:textColor="@color/text_muted" android:textSize="11dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optVoiceOn" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="开" android:textColor="@color/text_primary" android:textSize="14dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optVoiceOff" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="关" android:textColor="@color/text_secondary" android:textSize="14dp" />
-                        </LinearLayout>
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="4dp" android:text="语音识别模型" android:textColor="@color/text_muted" android:textSize="11dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optAsrBase" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="高精度 (20.6M)" android:textColor="@color/text_secondary" android:textSize="13.5dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optAsrSmallSpd" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="轻量 (8.2M)" android:textColor="@color/text_primary" android:textSize="13.5dp" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <LinearLayout android:id="@+id/subMemory" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="3dp" android:text="实验性 · 增强场景记忆" android:textColor="@color/text_muted" android:textSize="10.5dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="32dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optSmartMemOn" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="开" android:textColor="@color/text_secondary" android:textSize="13dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optSmartMemOff" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="关" android:textColor="@color/text_primary" android:textSize="13dp" />
-                        </LinearLayout>
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="3dp" android:text="扩展领域词库（默认全关，低权重补充）" android:textColor="@color/text_muted" android:textSize="10.5dp" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="36dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optPackIt" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="IT理工" android:textColor="@color/text_secondary" android:textSize="12dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optPackMedical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="医学" android:textColor="@color/text_secondary" android:textSize="12dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optPackLaw" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="法律" android:textColor="@color/text_secondary" android:textSize="12dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optPackFinance" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="财经" android:textColor="@color/text_secondary" android:textSize="12dp" />
-                        </LinearLayout>
-                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/kb_hairline" />
-                        <LinearLayout android:layout_width="match_parent" android:layout_height="36dp" android:orientation="horizontal">
-                            <TextView android:id="@+id/optPackAuto" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="汽车工程" android:textColor="@color/text_secondary" android:textSize="12dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optPackFood" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="饮食" android:textColor="@color/text_secondary" android:textSize="12dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optPackIdiom" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="成语" android:textColor="@color/text_secondary" android:textSize="12dp" />
-                            <View android:layout_width="1dp" android:layout_height="match_parent" android:background="@color/kb_hairline" />
-                            <TextView android:id="@+id/optPackPlace" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/borderless_item_bg" android:clickable="true" android:focusable="true" android:gravity="center" android:text="地名" android:textColor="@color/text_secondary" android:textSize="12dp" />
-                        </LinearLayout>
-                    </LinearLayout>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center_vertical" android:orientation="vertical">
+                    <LinearLayout android:id="@+id/subAppearance" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone" />
+                    <LinearLayout android:id="@+id/subKeys" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone" />
+                    <LinearLayout android:id="@+id/subPinyin" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone" />
+                    <LinearLayout android:id="@+id/subMemory" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone" />
                 </LinearLayout>
             </ScrollView>
 
@@ -1501,7 +1383,8 @@
                     android:id="@+id/btnSettingsBack"
                     style="@style/KbActionKey"
                     android:layout_weight="1"
-                    android:text="返回" />
+                    android:text="返回设置"
+                    android:visibility="invisible" />
             </LinearLayout>
         </LinearLayout>
 
@@ -1518,6 +1401,7 @@
             android:visibility="gone">
 
             <LinearLayout
+                android:id="@+id/kbSwitchGrid"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_margin="2.5dp"
@@ -1645,7 +1529,8 @@
                     android:id="@+id/btnKbSwitchBack"
                     style="@style/KbActionKey"
                     android:layout_weight="1"
-                    android:text="返回" />
+                    android:text="返回"
+                    android:visibility="invisible" />
             </LinearLayout>
         </LinearLayout>
 
@@ -1843,131 +1728,15 @@
             android:visibility="gone">
 
             <LinearLayout
+                android:id="@+id/subOneHand"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_marginHorizontal="2.5dp"
                 android:layout_marginVertical="2.5dp"
                 android:layout_weight="3"
                 android:background="@drawable/sidebar_well_bg"
-                android:orientation="vertical">
-
-                <!-- Row 1: One-hand master switch -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="78dp"
-                        android:layout_height="match_parent"
-                        android:gravity="center_vertical"
-                        android:paddingStart="12dp"
-                        android:text="单手模式"
-                        android:textColor="@color/text_muted"
-                        android:textSize="12dp" />
-
-                    <View
-                        android:layout_width="1dp"
-                        android:layout_height="match_parent"
-                        android:background="@color/kb_hairline" />
-
-                    <TextView
-                        android:id="@+id/optOhOn"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/borderless_item_bg"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:text="开"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14dp" />
-
-                    <View
-                        android:layout_width="1dp"
-                        android:layout_height="match_parent"
-                        android:background="@color/kb_hairline" />
-
-                    <TextView
-                        android:id="@+id/optOhOff"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/borderless_item_bg"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:text="关"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="14dp" />
-                </LinearLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:background="@color/kb_hairline" />
-
-                <!-- Row 2: 3x1 Horizontal Alignment (左 | 中 | 右) -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/optOhLeft"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/borderless_item_bg"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:text="左"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="14.5dp" />
-
-                    <View
-                        android:layout_width="1dp"
-                        android:layout_height="match_parent"
-                        android:background="@color/kb_hairline" />
-
-                    <TextView
-                        android:id="@+id/optOhCenter"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/borderless_item_bg"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:text="中"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14.5dp" />
-
-                    <View
-                        android:layout_width="1dp"
-                        android:layout_height="match_parent"
-                        android:background="@color/kb_hairline" />
-
-                    <TextView
-                        android:id="@+id/optOhRight"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/borderless_item_bg"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:text="右"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="14.5dp" />
-                </LinearLayout>
-            </LinearLayout>
+                android:gravity="center_vertical"
+                android:orientation="vertical" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -1979,7 +1748,8 @@
                     android:id="@+id/btnOhBack"
                     style="@style/KbActionKey"
                     android:layout_weight="1"
-                    android:text="返回" />
+                    android:text="返回"
+                    android:visibility="invisible" />
             </LinearLayout>
         </LinearLayout>
 
@@ -2026,21 +1796,28 @@
                     android:layout_height="match_parent"
                     android:text="返回" />
 
-                <HorizontalScrollView
+                <FrameLayout
+                    android:id="@+id/emojiCategoryFrame"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_marginHorizontal="2.5dp"
                     android:layout_marginVertical="2.5dp"
-                    android:layout_weight="1"
-                    android:scrollbars="none">
+                    android:layout_weight="1">
 
-                    <LinearLayout
-                        android:id="@+id/emojiCategoryContainer"
-                        android:layout_width="wrap_content"
+                    <HorizontalScrollView
+                        android:id="@+id/hsvEmojiCategories"
+                        android:layout_width="match_parent"
                         android:layout_height="match_parent"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal" />
-                </HorizontalScrollView>
+                        android:scrollbars="none">
+
+                        <LinearLayout
+                            android:id="@+id/emojiCategoryContainer"
+                            android:layout_width="wrap_content"
+                            android:layout_height="match_parent"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal" />
+                    </HorizontalScrollView>
+                </FrameLayout>
 
                 <ImageButton
                     android:id="@+id/btnEmojiBackspace"
@@ -2092,6 +1869,41 @@
                     android:src="@drawable/ic_expand_full"
                     android:stateListAnimator="@null" />
             </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/keyboardBottomBar"
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="6dp"
+            android:visibility="gone">
+
+            <ImageButton
+                android:id="@+id/btnBottomKbSwitch"
+                style="@style/KbToolbarIconBtn"
+                android:layout_width="48dp"
+                android:layout_height="match_parent"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="7dp"
+                android:contentDescription="切换键盘"
+                android:src="@drawable/ic_keyboard" />
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1" />
+
+            <ImageButton
+                android:id="@+id/btnBottomHide"
+                style="@style/KbToolbarIconBtn"
+                android:layout_width="48dp"
+                android:layout_height="match_parent"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="7dp"
+                android:contentDescription="收起键盘"
+                android:src="@drawable/ic_expand_more" />
         </LinearLayout>
 
     </com.rustime.TopCurvedKeyboardLayout>

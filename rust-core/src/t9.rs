@@ -331,8 +331,9 @@ pub fn format_jianpin_display(
 }
 
 /// Returns valid pinyin syllables AND valid single initial letters matching a leading
-/// prefix of `digits`. Full syllables (length >= 2) appear longest-first by commonness,
-/// followed by valid 1-letter pinyin initials on the first digit (e.g. `"64"` -> `ni, mi, n, m, o`).
+/// prefix of `digits` for the left sidebar. Ordered longest-first, alphabetical within
+/// the same length; single-letter initials sort alphabetically last (e.g. `"426"` ->
+/// `gan, gao, han, hao, ...`, `"6"` -> `m, n, o`) so sidebar positions stay predictable.
 pub fn matching_syllables_for_prefix(digits: &str) -> Vec<&'static str> {
     matching_syllables_for_prefix_with_pins(digits, &[])
 }
@@ -358,8 +359,10 @@ pub fn matching_syllables_for_prefix_with_pins(
 
     let tbl = tables();
     let max_len = chunk.len().min(6);
-    let mut full_results: Vec<(&'static str, usize, u16)> = Vec::new();
-    for len in (2..=max_len).rev() {
+    let mut out: Vec<&'static str> = Vec::new();
+    let mut seen: HashSet<&'static str> = HashSet::new();
+
+    for len in 2..=max_len {
         let sub = &chunk[..len];
         if !sub.chars().all(|c| ('2'..='9').contains(&c)) {
             continue;
@@ -370,24 +373,15 @@ pub fn matching_syllables_for_prefix_with_pins(
             chunk_pins
         };
         if let Some(list) = tbl.by_t9.get(sub) {
-            for &(syl, weight) in list {
-                if matches_pins(syl, sub_pins) {
-                    full_results.push((syl, len, weight));
+            for &(syl, _) in list {
+                if matches_pins(syl, sub_pins) && seen.insert(syl) {
+                    out.push(syl);
                 }
             }
         }
     }
-    full_results.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)).then_with(|| a.0.cmp(b.0)));
 
-    let mut out: Vec<&'static str> = Vec::new();
-    let mut seen: HashSet<&'static str> = HashSet::new();
-    for (syl, _, _) in full_results {
-        if seen.insert(syl) {
-            out.push(syl);
-        }
-    }
-
-    // Add valid single-letter initials/prefixes for the leading digit (e.g. n, m, o for '6').
+    // Single-letter initials/prefixes for the leading digit (m, n, o for '6'), sorted alphabetically.
     if let Some(first_digit) = chunk.chars().next() {
         let first_str = &chunk[..first_digit.len_utf8()];
         let first_pins = if chunk_pins.is_empty() {
@@ -396,20 +390,15 @@ pub fn matching_syllables_for_prefix_with_pins(
             &chunk_pins[..1]
         };
         if let Some(list) = tbl.prefix_by_t9.get(first_str) {
-            let mut single_letters: Vec<(&'static str, u16)> = list
-                .iter()
-                .copied()
-                .filter(|&(p, _)| p.len() == 1 && matches_pins(p, first_pins))
-                .collect();
-            single_letters.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-            for (letter, _) in single_letters {
-                if seen.insert(letter) {
+            for &(letter, _) in list {
+                if letter.len() == 1 && matches_pins(letter, first_pins) && seen.insert(letter) {
                     out.push(letter);
                 }
             }
         }
     }
 
+    out.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     out
 }
 
@@ -863,6 +852,20 @@ mod tests {
         let ni_pos = syls.iter().position(|&s| s == "ni").unwrap();
         let o_pos = syls.iter().position(|&s| s == "o").unwrap();
         assert!(ni_pos < o_pos);
+    }
+
+    #[test]
+    fn prefix_syllables_alphabetical_for_spatial_memory() {
+        let s426 = matching_syllables_for_prefix("426");
+        assert_eq!(&s426[..4], &["gan", "gao", "han", "hao"]);
+        assert_eq!(s426.iter().find(|&&s| s == "m").map(|s| s.len()), None);
+        let s6 = matching_syllables_for_prefix("6");
+        let singles: Vec<&str> = s6.iter().copied().filter(|s| s.len() == 1).collect();
+        assert_eq!(singles, vec!["m", "n", "o"]);
+        let s64 = matching_syllables_for_prefix("64");
+        let mi_pos = s64.iter().position(|&s| s == "mi").unwrap();
+        let ni_pos = s64.iter().position(|&s| s == "ni").unwrap();
+        assert!(mi_pos < ni_pos);
     }
 
     #[test]

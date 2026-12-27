@@ -59,6 +59,197 @@ def load_frost_table(path: Path) -> list[tuple[str, str, float]]:
     return out
 
 
+def write_rdic_v2(
+    out_path: Path,
+    selected: list[tuple[str, str, int]],
+    tok_uni: dict[str, int],
+    total_tokens: int,
+    bi_counts: dict[tuple[str, str], int],
+    tri_counts: dict[tuple[str, str, str], int],
+    per_prev_bi: int = 56,
+    max_bigrams: int = 800_000,
+    max_trigram_contexts: int = 140_000,
+    per_ctx_tri: int = 8,
+) -> dict:
+    # Pack RDIC v2 binary (identical layout to parser in dict.rs).
+    str_pool = bytearray()
+    str_intern: dict[str, tuple[int, int]] = {}
+
+    def intern_str(s: str) -> tuple[int, int]:
+        hit = str_intern.get(s)
+        if hit is not None:
+            return hit
+        b = s.encode("utf-8")
+        off = len(str_pool)
+        str_pool.extend(b)
+        str_intern[s] = (off, len(b))
+        return off, len(b)
+
+    key_pool = bytearray()
+    key_intern: dict[bytes, tuple[int, int]] = {}
+
+    def intern_key(kb: bytes) -> tuple[int, int]:
+        hit = key_intern.get(kb)
+        if hit is not None:
+            return hit
+        off = len(key_pool)
+        key_pool.extend(kb)
+        key_intern[kb] = (off, len(kb))
+        return off, len(kb)
+
+    flat_entries = bytearray()
+    t9_buckets: dict[bytes, list[int]] = defaultdict(list)
+    jp_buckets: dict[bytes, list[int]] = defaultdict(list)
+    py_buckets: dict[bytes, list[int]] = defaultdict(list)
+    word_max_freq: dict[str, int] = {}
+
+    for idx, (word, py, freq) in enumerate(selected):
+        woff, wlen = intern_str(word)
+        poff, plen = intern_str(py)
+        flat_entries.extend(struct.pack("<IIHHI", woff, poff, wlen, plen, freq))
+        syls = py.split(" ")
+        t9_str, jp_str = bd.syllables_to_t9(syls)
+        t9_buckets[t9_str.encode("ascii")].append(idx)
+        if len(syls) >= 2 and jp_str:
+            jp_buckets[jp_str.encode("ascii")].append(idx)
+        py_buckets[py.encode("ascii")].append(idx)
+        if freq > word_max_freq.get(word, 0):
+            word_max_freq[word] = freq
+
+    def pack_index(buckets: dict[bytes, list[int]]):
+        keys_buf = bytearray()
+        posts_buf = bytearray()
+        post_count = 0
+        for kb in sorted(buckets.keys()):
+            ids = buckets[kb]
+            koff, klen = intern_key(kb)
+            keys_buf.extend(struct.pack("<IIII", koff, klen, post_count, len(ids)))
+            for eid in ids:
+                posts_buf.extend(struct.pack("<I", eid))
+            post_count += len(ids)
+        return bytes(keys_buf), bytes(posts_buf), len(buckets), post_count
+
+    t9_kb, t9_pb, nt9k, nt9p = pack_index(t9_buckets)
+    jp_kb, jp_pb, njpk, njpp = pack_index(jp_buckets)
+    py_kb, py_pb, npyk, npyp = pack_index(py_buckets)
+
+    sorted_words = sorted(word_max_freq.keys(), key=lambda w: w.encode("utf-8"))
+    word_to_id = {w: i for i, w in enumerate(sorted_words)}
+    wk_buf = bytearray()
+    for w in sorted_words:
+        woff, wlen = intern_str(w)
+        wk_buf.extend(struct.pack("<III", woff, wlen, word_max_freq[w]))
+    n_words = len(sorted_words)
+
+    def p_uni_tok(w: str) -> float:
+        return (tok_uni.get(w, 0) + 0.5) / (total_tokens + 0.5 * 300_000.0)
+
+    per_w1: dict[int, list[tuple[int, int, float]]] = defaultdict(list)
+    for (w1, w2), c in bi_counts.items():
+        if w1 == w2 or c < 8:
+            continue
+        id1 = word_to_id.get(w1)
+        id2 = word_to_id.get(w2)
+        if id1 is None or id2 is None:
+            continue
+        c1 = tok_uni.get(w1, 0)
+        lam = c1 / (c1 + 15.0)
+        p_cond = lam * (c / max(1, c1)) + (1.0 - lam) * p_uni_tok(w2)
+        ll = math.log10(max(p_cond, 1e-12))
+        per_w1[id1].append((id2, c, ll))
+
+    all_bi: list[tuple[float, int, int, int]] = []
+    for id1, lst in per_w1.items():
+        lst.sort(key=lambda x: -x[1])
+        for (id2, c, ll) in lst[:per_prev_bi]:
+            all_bi.append((ll, id1, id2, max(-12000, min(0, int(round(ll * 1000.0))))))
+    if len(all_bi) > max_bigrams:
+        all_bi.sort(key=lambda x: -x[0])
+        all_bi = all_bi[:max_bigrams]
+    grouped_bi: dict[int, list[tuple[int, int]]] = defaultdict(list)
+    for _, id1, id2, qv in all_bi:
+        grouped_bi[id1].append((id2, qv))
+
+    bigram_offsets_b = bytearray()
+    bigram_next_b = bytearray()
+    bigram_log10_b = bytearray()
+    cursor = 0
+    for id1 in range(n_words):
+        bigram_offsets_b.extend(struct.pack("<I", cursor))
+        adj = grouped_bi.get(id1, [])
+        adj.sort(key=lambda x: x[0])
+        for id2, qv in adj:
+            bigram_next_b.extend(struct.pack("<I", id2))
+            bigram_log10_b.extend(struct.pack("<h", qv))
+        cursor += len(adj)
+    bigram_offsets_b.extend(struct.pack("<I", cursor))
+    n_bigrams = cursor
+
+    # TRI3 trailer (bigram context counts from tok_uni / bi_counts).
+    tri_ctx_map: dict[tuple[int, int], dict[int, tuple[float, int]]] = defaultdict(dict)
+    for (w1, w2, w3), c in tri_counts.items():
+        if c < 6 or w1 == w3:
+            continue
+        p2 = word_to_id.get(w1)
+        p1 = word_to_id.get(w2)
+        nxt = word_to_id.get(w3)
+        if p2 is None or p1 is None or nxt is None:
+            continue
+        c12 = bi_counts.get((w1, w2), 0)
+        lam_t = c12 / (c12 + 8.0)
+        c2_uni = tok_uni.get(w2, 0)
+        c23 = bi_counts.get((w2, w3), 0)
+        lam_b = c2_uni / (c2_uni + 15.0)
+        p_b = lam_b * (c23 / max(1, c2_uni)) + (1.0 - lam_b) * p_uni_tok(w3)
+        p_est = lam_t * (c / max(1, c12)) + (1.0 - lam_t) * p_b
+        tri_ctx_map[(p2, p1)][nxt] = (p_est, c)
+
+    sorted_ctx = sorted(tri_ctx_map.keys(), key=lambda ctx: -max(v[1] for v in tri_ctx_map[ctx].values()))
+    sorted_ctx = sorted_ctx[:max_trigram_contexts]
+    sorted_ctx.sort()
+
+    tri_ctx_b = bytearray()
+    tri_next_list: list[int] = []
+    tri_q_list: list[int] = []
+    for (p2, p1) in sorted_ctx:
+        nxt_map = tri_ctx_map[(p2, p1)]
+        items = sorted(nxt_map.items(), key=lambda kv: -kv[1][0])[:per_ctx_tri]
+        start_idx = len(tri_next_list)
+        for nid, (p_est, _) in items:
+            ll = math.log10(max(p_est, 1e-12))
+            qv = max(-12000, min(0, int(round(ll * 1000.0))))
+            tri_next_list.append(nid)
+            tri_q_list.append(qv)
+        tri_ctx_b.extend(struct.pack("<IIII", p2, p1, start_idx, len(items)))
+    total_tri = len(tri_next_list)
+    tri_trailer = bytearray(b"TRI3") + struct.pack("<II", len(sorted_ctx), total_tri) + tri_ctx_b
+    if total_tri:
+        tri_trailer.extend(struct.pack(f"<{total_tri}I", *tri_next_list))
+        tri_trailer.extend(struct.pack(f"<{total_tri}h", *tri_q_list))
+
+    n_entries = len(selected)
+    header = struct.pack(
+        "<4s12I", MAGIC, VERSION, n_entries, len(str_pool), len(key_pool),
+        nt9k, nt9p, njpk, njpp, npyk, npyp, n_words, n_bigrams,
+    )
+    blob = (
+        header + bytes(str_pool) + bytes(key_pool) + bytes(flat_entries)
+        + t9_kb + t9_pb + jp_kb + jp_pb + py_kb + py_pb
+        + bytes(wk_buf) + bytes(bigram_offsets_b) + bytes(bigram_next_b) + bytes(bigram_log10_b)
+        + bytes(tri_trailer)
+    )
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(blob)
+    return {
+        'raw_bytes': len(blob),
+        'entries': n_entries,
+        'words': n_words,
+        'bigrams': n_bigrams,
+        'trigrams': total_tri,
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(CACHE / "ime_dict_v3_candidate.bin"))
@@ -267,185 +458,20 @@ def main() -> None:
     selected = [(w, py, sc) for (w, py), sc in selected_map.items()]
     selected.sort(key=lambda x: (-x[2], len(x[0]), x[0], x[1]))
 
-    # Pack RDIC v2 binary (identical layout to parser in dict.rs).
-    str_pool = bytearray()
-    str_intern: dict[str, tuple[int, int]] = {}
-
-    def intern_str(s: str) -> tuple[int, int]:
-        hit = str_intern.get(s)
-        if hit is not None:
-            return hit
-        b = s.encode("utf-8")
-        off = len(str_pool)
-        str_pool.extend(b)
-        str_intern[s] = (off, len(b))
-        return off, len(b)
-
-    key_pool = bytearray()
-    key_intern: dict[bytes, tuple[int, int]] = {}
-
-    def intern_key(kb: bytes) -> tuple[int, int]:
-        hit = key_intern.get(kb)
-        if hit is not None:
-            return hit
-        off = len(key_pool)
-        key_pool.extend(kb)
-        key_intern[kb] = (off, len(kb))
-        return off, len(kb)
-
-    flat_entries = bytearray()
-    t9_buckets: dict[bytes, list[int]] = defaultdict(list)
-    jp_buckets: dict[bytes, list[int]] = defaultdict(list)
-    py_buckets: dict[bytes, list[int]] = defaultdict(list)
-    word_max_freq: dict[str, int] = {}
-
-    for idx, (word, py, freq) in enumerate(selected):
-        woff, wlen = intern_str(word)
-        poff, plen = intern_str(py)
-        flat_entries.extend(struct.pack("<IIHHI", woff, poff, wlen, plen, freq))
-        syls = py.split(" ")
-        t9_str, jp_str = bd.syllables_to_t9(syls)
-        t9_buckets[t9_str.encode("ascii")].append(idx)
-        if len(syls) >= 2 and jp_str:
-            jp_buckets[jp_str.encode("ascii")].append(idx)
-        py_buckets[py.encode("ascii")].append(idx)
-        if freq > word_max_freq.get(word, 0):
-            word_max_freq[word] = freq
-
-    def pack_index(buckets: dict[bytes, list[int]]):
-        keys_buf = bytearray()
-        posts_buf = bytearray()
-        post_count = 0
-        for kb in sorted(buckets.keys()):
-            ids = buckets[kb]
-            koff, klen = intern_key(kb)
-            keys_buf.extend(struct.pack("<IIII", koff, klen, post_count, len(ids)))
-            for eid in ids:
-                posts_buf.extend(struct.pack("<I", eid))
-            post_count += len(ids)
-        return bytes(keys_buf), bytes(posts_buf), len(buckets), post_count
-
-    t9_kb, t9_pb, nt9k, nt9p = pack_index(t9_buckets)
-    jp_kb, jp_pb, njpk, njpp = pack_index(jp_buckets)
-    py_kb, py_pb, npyk, npyp = pack_index(py_buckets)
-
-    sorted_words = sorted(word_max_freq.keys(), key=lambda w: w.encode("utf-8"))
-    word_to_id = {w: i for i, w in enumerate(sorted_words)}
-    wk_buf = bytearray()
-    for w in sorted_words:
-        woff, wlen = intern_str(w)
-        wk_buf.extend(struct.pack("<III", woff, wlen, word_max_freq[w]))
-    n_words = len(sorted_words)
-
-    def p_uni_tok(w: str) -> float:
-        return (tok_uni.get(w, 0) + 0.5) / (total_tokens + 0.5 * 300_000.0)
-
-    per_w1: dict[int, list[tuple[int, int, float]]] = defaultdict(list)
-    for (w1, w2), c in bi_counts.items():
-        if w1 == w2 or c < 8:
-            continue
-        id1 = word_to_id.get(w1)
-        id2 = word_to_id.get(w2)
-        if id1 is None or id2 is None:
-            continue
-        c1 = tok_uni.get(w1, 0)
-        lam = c1 / (c1 + 15.0)
-        p_cond = lam * (c / max(1, c1)) + (1.0 - lam) * p_uni_tok(w2)
-        ll = math.log10(max(p_cond, 1e-12))
-        per_w1[id1].append((id2, c, ll))
-
-    all_bi: list[tuple[float, int, int, int]] = []
-    for id1, lst in per_w1.items():
-        lst.sort(key=lambda x: -x[1])
-        for (id2, c, ll) in lst[:args.per_prev_bi]:
-            all_bi.append((ll, id1, id2, max(-12000, min(0, int(round(ll * 1000.0))))))
-    if len(all_bi) > args.max_bigrams:
-        all_bi.sort(key=lambda x: -x[0])
-        all_bi = all_bi[:args.max_bigrams]
-    grouped_bi: dict[int, list[tuple[int, int]]] = defaultdict(list)
-    for _, id1, id2, qv in all_bi:
-        grouped_bi[id1].append((id2, qv))
-
-    bigram_offsets_b = bytearray()
-    bigram_next_b = bytearray()
-    bigram_log10_b = bytearray()
-    cursor = 0
-    for id1 in range(n_words):
-        bigram_offsets_b.extend(struct.pack("<I", cursor))
-        adj = grouped_bi.get(id1, [])
-        adj.sort(key=lambda x: x[0])
-        for id2, qv in adj:
-            bigram_next_b.extend(struct.pack("<I", id2))
-            bigram_log10_b.extend(struct.pack("<h", qv))
-        cursor += len(adj)
-    bigram_offsets_b.extend(struct.pack("<I", cursor))
-    n_bigrams = cursor
-
-    # TRI3 trailer (bigram context counts from tok_uni / bi_counts).
-    tri_ctx_map: dict[tuple[int, int], dict[int, tuple[float, int]]] = defaultdict(dict)
-    for (w1, w2, w3), c in tri_counts.items():
-        if c < 6 or w1 == w3:
-            continue
-        p2 = word_to_id.get(w1)
-        p1 = word_to_id.get(w2)
-        nxt = word_to_id.get(w3)
-        if p2 is None or p1 is None or nxt is None:
-            continue
-        c12 = bi_counts.get((w1, w2), 0)
-        lam_t = c12 / (c12 + 8.0)
-        c2_uni = tok_uni.get(w2, 0)
-        c23 = bi_counts.get((w2, w3), 0)
-        lam_b = c2_uni / (c2_uni + 15.0)
-        p_b = lam_b * (c23 / max(1, c2_uni)) + (1.0 - lam_b) * p_uni_tok(w3)
-        p_est = lam_t * (c / max(1, c12)) + (1.0 - lam_t) * p_b
-        tri_ctx_map[(p2, p1)][nxt] = (p_est, c)
-
-    sorted_ctx = sorted(tri_ctx_map.keys(), key=lambda ctx: -max(v[1] for v in tri_ctx_map[ctx].values()))
-    sorted_ctx = sorted_ctx[:args.max_trigram_contexts]
-    sorted_ctx.sort()
-
-    tri_ctx_b = bytearray()
-    tri_next_list: list[int] = []
-    tri_q_list: list[int] = []
-    for (p2, p1) in sorted_ctx:
-        nxt_map = tri_ctx_map[(p2, p1)]
-        items = sorted(nxt_map.items(), key=lambda kv: -kv[1][0])[:args.per_ctx_tri]
-        start_idx = len(tri_next_list)
-        for nid, (p_est, _) in items:
-            ll = math.log10(max(p_est, 1e-12))
-            qv = max(-12000, min(0, int(round(ll * 1000.0))))
-            tri_next_list.append(nid)
-            tri_q_list.append(qv)
-        tri_ctx_b.extend(struct.pack("<IIII", p2, p1, start_idx, len(items)))
-    total_tri = len(tri_next_list)
-    tri_trailer = bytearray(b"TRI3") + struct.pack("<II", len(sorted_ctx), total_tri) + tri_ctx_b
-    if total_tri:
-        tri_trailer.extend(struct.pack(f"<{total_tri}I", *tri_next_list))
-        tri_trailer.extend(struct.pack(f"<{total_tri}h", *tri_q_list))
-
-    n_entries = len(selected)
-    header = struct.pack(
-        "<4s12I", MAGIC, VERSION, n_entries, len(str_pool), len(key_pool),
-        nt9k, nt9p, njpk, njpp, npyk, npyp, n_words, n_bigrams,
+    stats = write_rdic_v2(
+        args.out, selected, tok_uni, total_tokens, bi_counts, tri_counts,
+        per_prev_bi=args.per_prev_bi, max_bigrams=args.max_bigrams,
+        max_trigram_contexts=args.max_trigram_contexts, per_ctx_tri=args.per_ctx_tri,
     )
-    blob = (
-        header + bytes(str_pool) + bytes(key_pool) + bytes(flat_entries)
-        + t9_kb + t9_pb + jp_kb + jp_pb + py_kb + py_pb
-        + bytes(wk_buf) + bytes(bigram_offsets_b) + bytes(bigram_next_b) + bytes(bigram_log10_b)
-        + bytes(tri_trailer)
-    )
-    out_path = Path(args.out)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(blob)
     import zlib
-    comp = len(zlib.compress(blob, 9))
+    comp = len(zlib.compress(Path(args.out).read_bytes(), 9))
     clens = defaultdict(int)
     for w, _, _ in selected:
         clens[len(w)] += 1
     print(
         f"Built in {time.time()-t0:.1f}s: idioms A={idiom_a} B={idiom_b} dropped={idiom_drop}, poetry={poetry_kept}, sayings={say_kept}\n"
-        f"entries={n_entries:,} by_char_len={dict(sorted(clens.items()))} words={n_words:,} bi={n_bigrams:,} tri={total_tri:,}\n"
-        f"raw={len(blob)/1e6:.2f}MB zlib9={comp/1e6:.2f}MB -> {out_path}",
+        f"entries={stats['entries']:,} by_char_len={dict(sorted(clens.items()))} words={stats['words']:,} bi={stats['bigrams']:,} tri={stats['trigrams']:,}\n"
+        f"raw={stats['raw_bytes']/1e6:.2f}MB zlib9={comp/1e6:.2f}MB -> {args.out}",
         flush=True,
     )
 

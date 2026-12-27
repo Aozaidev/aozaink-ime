@@ -40,6 +40,23 @@ internal class CandidateRenderer(
     internal fun bindViews(view: View) {
         hsvCandidates = view.findViewById(R.id.hsvCandidates)
         candidateContainer = view.findViewById(R.id.candidateContainer)
+        val stripFrame = view.findViewById<View>(R.id.candidateStripFrame)
+        val barBg = service.themedColor(R.color.kb_bg)
+        val isNight = android.graphics.Color.luminance(barBg) < 0.2f
+        val edgeFade = CandidateEdgeFadeDrawable(
+            isNight = isNight,
+            bgColor = barBg,
+        )
+        stripFrame?.foreground = edgeFade
+        val updateEdgeFade = {
+            val hsv = hsvCandidates
+            edgeFade.showLeftFade = hsv != null && hsv.canScrollHorizontally(-1)
+            edgeFade.showRightFade = hsv != null && hsv.canScrollHorizontally(1)
+        }
+        hsvCandidates?.setOnScrollChangeListener { _, _, _, _, _ -> updateEdgeFade() }
+        candidateContainer?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            hsvCandidates?.post { updateEdgeFade() }
+        }
         svCandExpand = view.findViewById(R.id.svCandExpand)
         candExpandGridContainer = view.findViewById(R.id.candExpandGridContainer)
         syllableContainer = view.findViewById(R.id.syllableContainer)
@@ -50,6 +67,22 @@ internal class CandidateRenderer(
         svEmojiGrid = view.findViewById(R.id.svEmojiGrid)
         emojiGridContainer = view.findViewById(R.id.emojiGridContainer)
         emojiCategoryContainer = view.findViewById(R.id.emojiCategoryContainer)
+        val emojiCatFrame = view.findViewById<android.widget.FrameLayout>(R.id.emojiCategoryFrame)
+        val hsvEmojiCategories = view.findViewById<HorizontalScrollView>(R.id.hsvEmojiCategories)
+        val kbBg = service.themedColor(R.color.kb_bg)
+        val emojiEdgeFade = CandidateEdgeFadeDrawable(
+            isNight = android.graphics.Color.luminance(kbBg) < 0.2f,
+            bgColor = kbBg,
+        )
+        emojiCatFrame?.foreground = emojiEdgeFade
+        val updateEmojiEdgeFade = {
+            emojiEdgeFade.showLeftFade = hsvEmojiCategories != null && hsvEmojiCategories.canScrollHorizontally(-1)
+            emojiEdgeFade.showRightFade = hsvEmojiCategories != null && hsvEmojiCategories.canScrollHorizontally(1)
+        }
+        hsvEmojiCategories?.setOnScrollChangeListener { _, _, _, _, _ -> updateEmojiEdgeFade() }
+        emojiCategoryContainer?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            hsvEmojiCategories?.post { updateEmojiEdgeFade() }
+        }
         clipboardListContainer = view.findViewById(R.id.clipboardListContainer)
     }
 
@@ -416,17 +449,28 @@ internal class CandidateRenderer(
         val sylContainer = syllableContainer ?: return
         sylContainer.removeAllViews()
         if (state.digits.isEmpty() || state.syllables.isEmpty()) {
-            SymbolCatalog.T9_IDLE_SYMBOLS.forEachIndexed { index, sym ->
+            val prefs = service.getSharedPreferences(KeyCustom.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            val symbols = KeyCustom.getT9SidebarSymbols(prefs)
+            symbols.forEachIndexed { index, sym ->
                 if (index > 0) {
                     sylContainer.addView(createHorizontalHairline(service.dp(10)))
                 }
-                val btn = createSidebarItem(sym, selected = false) {
-                    if (service.nativeIme.getState().digits.isNotEmpty()) {
-                        service.applyImeState(service.nativeIme.commitTopOrSpace())
-                    }
-                    service.commitSmartSymbol(sym, recordUsage = true)
-                    service.applyImeState(service.nativeIme.clearAssociations())
-                }
+                val btn = createSidebarItem(sym, selected = false) {}
+                attachSidebarReorderTouch(
+                    item = btn,
+                    indexInList = index,
+                    currentSymbols = symbols,
+                    container = sylContainer,
+                    onTap = {
+                        if (service.nativeIme.getState().digits.isNotEmpty()) {
+                            service.applyImeState(service.nativeIme.commitTopOrSpace())
+                        }
+                        service.commitSmartSymbol(sym, recordUsage = true)
+                        service.applyImeState(service.nativeIme.clearAssociations())
+                    },
+                    onSave = { KeyCustom.saveT9SidebarSymbols(prefs, it) },
+                    onRebuild = { refreshT9IdleSidebarIfIdle() },
+                )
                 sylContainer.addView(btn)
             }
         } else {
@@ -444,18 +488,264 @@ internal class CandidateRenderer(
         (sylContainer.parent as? ScrollView)?.let { resetVerticalScroll(it) }
     }
 
+    private var sbDragActive = false
+    private var sbDragItem: TextView? = null
+    private var sbDragFromIndex = -1
+    private var sbDragInsertPos = -1
+    private var sbDownRawY = 0f
+    private var sbDownScrollY = 0f
+
+    private class SidebarIndicatorDrawable(
+        private val lineColor: Int,
+        private val lineThickness: Float,
+        private val marginPx: Float,
+    ) : android.graphics.drawable.Drawable() {
+        var lineY = -1f
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = lineColor
+            style = Paint.Style.FILL
+        }
+
+        override fun draw(canvas: android.graphics.Canvas) {
+            if (lineY < 0f) return
+            canvas.drawRect(
+                bounds.left + marginPx,
+                lineY - lineThickness / 2f,
+                bounds.right - marginPx,
+                lineY + lineThickness / 2f,
+                paint,
+            )
+        }
+
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {}
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+    }
+
     internal fun populateMathSidebar() {
         val container = mathSymbolContainer ?: return
+        sbDragActive = false
+        sbDragItem = null
+        container.background = null
         container.removeAllViews()
-        SymbolCatalog.MATH_SIDEBAR_SYMBOLS.forEachIndexed { index, sym ->
+        val prefs = service.getSharedPreferences(KeyCustom.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        val symbols = KeyCustom.getSidebarSymbols(prefs)
+        symbols.forEachIndexed { index, sym ->
             if (index > 0) {
                 container.addView(createHorizontalHairline(service.dp(10)))
             }
-            val btn = createSidebarItem(sym, selected = false) {
-                service.currentInputConnection?.commitText(sym, 1)
-                service.symbolCatalog.recordUsage(sym)
-            }
+            val btn = createSidebarItem(sym, selected = false) {}
+            attachSidebarReorderTouch(
+                item = btn,
+                indexInList = index,
+                currentSymbols = symbols,
+                container = container,
+                onTap = {
+                    service.currentInputConnection?.commitText(sym, 1)
+                    service.symbolCatalog.recordUsage(sym)
+                },
+                onSave = { KeyCustom.saveSidebarSymbols(prefs, it) },
+                onRebuild = { populateMathSidebar() },
+            )
             container.addView(btn)
+        }
+    }
+
+    internal fun refreshT9IdleSidebarIfIdle() {
+        if (sbDragActive) return
+        val st = service.nativeIme.cachedState ?: return
+        if (st.digits.isEmpty()) {
+            renderT9CandidatesAndSidebar(st)
+        }
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    internal fun attachSidebarReorderTouch(
+        item: TextView,
+        indexInList: Int,
+        currentSymbols: List<String>,
+        container: LinearLayout,
+        onTap: () -> Unit,
+        onSave: (List<String>) -> Unit,
+        onRebuild: () -> Unit,
+    ) {
+        val touchSlop = android.view.ViewConfiguration.get(service).scaledTouchSlop
+        val scrollView = container.parent as? ScrollView
+        var downRawX = 0f
+        var downRawY = 0f
+        var longPressCancelled = true
+        var movedBeforeLongPress = false
+        var itemDownScrollY = 0f
+        var pendingFromIdx = -1
+        var lastFingerRawY = 0f
+
+        val autoScrollRunnable = object : Runnable {
+            override fun run() {
+                if (!sbDragActive || sbDragItem !== item || !item.isAttachedToWindow) return
+                val sv = scrollView ?: return
+                val loc = IntArray(2)
+                sv.getLocationOnScreen(loc)
+                val localY = lastFingerRawY - loc[1]
+                val edge = service.dp(26)
+                when {
+                    localY < edge -> sv.scrollBy(0, -service.dp(6))
+                    localY > sv.height - edge -> sv.scrollBy(0, service.dp(6))
+                }
+                updateDragPosition(item, container, lastFingerRawY)
+                item.postDelayed(this, 32L)
+            }
+        }
+
+        val longPressRunnable = Runnable {
+            if (longPressCancelled || movedBeforeLongPress || sbDragActive) return@Runnable
+            sbDragActive = true
+            sbDragItem = item
+            sbDragFromIndex = indexInList
+            sbDragInsertPos = indexInList
+            sbDownRawY = downRawY
+            sbDownScrollY = itemDownScrollY
+            item.parent?.requestDisallowInterceptTouchEvent(true)
+            item.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            item.translationZ = service.dp(8).toFloat()
+            item.elevation = service.dp(8).toFloat()
+            item.scaleX = 1.06f
+            item.scaleY = 1.06f
+            item.background = hostRounded(
+                service.themedColor(R.color.key_face),
+                service.dp(6).toFloat(),
+                service.themedColor(R.color.app_accent),
+                maxOf(1, service.dp(1)),
+            )
+            val indicator = SidebarIndicatorDrawable(
+                service.themedColor(R.color.app_accent),
+                maxOf(2f, service.dp(2).toFloat()),
+                service.dp(6).toFloat(),
+            )
+            container.background = indicator
+            lastFingerRawY = downRawY
+            updateDragPosition(item, container, lastFingerRawY)
+            item.postDelayed(autoScrollRunnable, 120L)
+        }
+
+        fun stopVisualDrag() {
+            item.removeCallbacks(longPressRunnable)
+            item.removeCallbacks(autoScrollRunnable)
+            item.translationY = 0f
+            item.translationZ = 0f
+            item.scaleX = 1f
+            item.scaleY = 1f
+            item.elevation = 0f
+            item.background = service.themedContext().getDrawable(R.drawable.borderless_item_bg)
+        }
+
+        item.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    lastFingerRawY = downRawY
+                    itemDownScrollY = scrollView?.scrollY?.toFloat() ?: 0f
+                    longPressCancelled = false
+                    movedBeforeLongPress = false
+                    pendingFromIdx = indexInList
+                    item.setBackgroundResource(R.drawable.borderless_item_bg)
+                    item.isPressed = true
+                    item.postDelayed(longPressRunnable, 400L)
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    lastFingerRawY = event.rawY
+                    if (sbDragActive && sbDragItem === item) {
+                        item.isPressed = false
+                        item.translationY = event.rawY - sbDownRawY
+                        updateDragPosition(item, container, event.rawY)
+                        return@setOnTouchListener true
+                    }
+                    val dx = kotlin.math.abs(event.rawX - downRawX)
+                    val dy = kotlin.math.abs(event.rawY - downRawY)
+                    if (dy > touchSlop || dx > touchSlop) {
+                        movedBeforeLongPress = true
+                        longPressCancelled = true
+                        item.removeCallbacks(longPressRunnable)
+                        item.isPressed = false
+                        return@setOnTouchListener false
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    longPressCancelled = true
+                    item.isPressed = false
+                    item.removeCallbacks(longPressRunnable)
+                    item.removeCallbacks(autoScrollRunnable)
+                    if (sbDragActive && sbDragItem === item) {
+                        val fromIdx = pendingFromIdx
+                        val insertPos = sbDragInsertPos.coerceIn(0, currentSymbols.size - 1)
+                        stopVisualDrag()
+                        sbDragActive = false
+                        sbDragItem = null
+                        container.background = null
+                        val next = currentSymbols.toMutableList()
+                        val removed = next.removeAt(fromIdx)
+                        next.add(insertPos.coerceIn(0, next.size), removed)
+                        if (next != currentSymbols) {
+                            onSave(next)
+                        }
+                        onRebuild()
+                    } else if (!movedBeforeLongPress) {
+                        item.animate().cancel()
+                        item.alpha = 1f
+                        service.triggerKeyHaptic(v)
+                        onTap()
+                    } else {
+                        stopVisualDrag()
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    longPressCancelled = true
+                    item.isPressed = false
+                    item.removeCallbacks(longPressRunnable)
+                    item.removeCallbacks(autoScrollRunnable)
+                    if (sbDragActive && sbDragItem === item) {
+                        stopVisualDrag()
+                        sbDragActive = false
+                        sbDragItem = null
+                        container.background = null
+                        onRebuild()
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    private fun updateDragPosition(item: TextView, container: LinearLayout, fingerRawY: Float) {
+        val loc = IntArray(2)
+        container.getLocationOnScreen(loc)
+        val pointerInContainer = fingerRawY - loc[1]
+        val remainingItems = mutableListOf<View>()
+        for (i in 0 until container.childCount) {
+            val c = container.getChildAt(i)
+            if (c is TextView && c !== item) remainingItems.add(c)
+        }
+        var insertPos = 0
+        for (c in remainingItems) {
+            val center = c.top + c.height / 2f
+            if (center < pointerInContainer) insertPos++ else break
+        }
+        sbDragInsertPos = insertPos
+        val lineY = when {
+            remainingItems.isEmpty() -> 0f
+            insertPos <= 0 -> remainingItems.first().top.toFloat() + 0.5f
+            insertPos >= remainingItems.size -> remainingItems.last().bottom.toFloat() - 0.5f
+            else -> (remainingItems[insertPos - 1].bottom + remainingItems[insertPos].top) / 2f
+        }
+        val bg = container.background
+        if (bg is SidebarIndicatorDrawable) {
+            bg.lineY = lineY
+            container.invalidate()
         }
     }
 
@@ -649,17 +939,30 @@ internal class CandidateRenderer(
         val container = clipboardListContainer ?: return
         val panels = service.panelController
         container.removeAllViews()
+        panels.syncClipHeaderState()
+
+        if (panels.clipTabPhrases) {
+            renderCommonPhrases(container)
+            return
+        }
+
         val items = service.clipboardStore.getItems()
+        val unpinnedTexts = items.filter { !it.pinned }.mapTo(HashSet()) { it.text }
+        panels.selectedClipTexts.retainAll(unpinnedTexts)
+        if (panels.clipSelectionMode && panels.selectedClipTexts.isEmpty()) {
+            panels.clearClipSelection()
+            panels.syncClipHeaderState()
+        }
+
         if (items.isEmpty()) {
             val empty = TextView(service.themedContext()).apply {
-                text = "暂无剪贴板记录\n复制文本后会自动出现在这里（仅本地保存）"
+                text = "暂无剪贴板记录"
                 setTextColor(service.themedColor(R.color.text_muted))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 gravity = Gravity.CENTER
-                setPadding(service.dp(12), service.dp(52), service.dp(12), service.dp(12))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    service.dp(44),
                 )
             }
             container.addView(empty)
@@ -667,26 +970,54 @@ internal class CandidateRenderer(
         }
 
         items.forEachIndexed { index, item ->
-            if (index > 0) {
+            if (index > 0 && !panels.clipSelectionMode) {
                 container.addView(createHorizontalHairline(service.dp(10)))
             }
+            val selected = panels.selectedClipTexts.contains(item.text)
+            val isNightBar = android.graphics.Color.luminance(service.themedColor(R.color.kb_bg)) < 0.2f
             val row = LinearLayout(service.themedContext()).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setBackgroundResource(R.drawable.borderless_item_bg)
-                isSelected = item.pinned
+                if (panels.clipSelectionMode && selected) {
+                    isSelected = false
+                    background = hostRounded(
+                        androidx.core.graphics.ColorUtils.setAlphaComponent(
+                            service.themedColor(R.color.app_accent),
+                            if (isNightBar) 0x30 else 0x24,
+                        ),
+                        service.dp(6).toFloat(),
+                    )
+                } else {
+                    setBackgroundResource(R.drawable.borderless_item_bg)
+                    isSelected = item.pinned && !panels.clipSelectionMode
+                }
+                isClickable = true
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                )
+                ).apply {
+                    if (panels.clipSelectionMode) {
+                        marginStart = service.dp(4)
+                        marginEnd = service.dp(4)
+                        topMargin = service.dp(2)
+                        bottomMargin = service.dp(2)
+                    }
+                }
                 setPadding(service.dp(10), service.dp(6), service.dp(4), service.dp(6))
             }
 
             val tvText = TextView(service.themedContext()).apply {
                 text = item.text
                 setTextColor(
-                    service.themedColor(if (item.pinned) R.color.text_primary else R.color.text_secondary),
+                    service.themedColor(
+                        when {
+                            panels.clipSelectionMode && item.pinned -> R.color.text_muted
+                            item.pinned || selected -> R.color.text_primary
+                            else -> R.color.text_secondary
+                        },
+                    ),
                 )
+                if (selected && panels.clipSelectionMode) typeface = Typeface.DEFAULT_BOLD
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
@@ -695,12 +1026,6 @@ internal class CandidateRenderer(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     1f,
                 )
-                setOnClickListener {
-                    service.enWordPrefix.clear()
-                    service.currentInputConnection?.commitText(item.text, 1)
-                    panels.activePanel = panels.clipReturnPanel
-                    panels.syncUi()
-                }
             }
 
             val btnPin = ImageButton(service.themedContext()).apply {
@@ -714,29 +1039,125 @@ internal class CandidateRenderer(
                 contentDescription = "置顶"
                 layoutParams = LinearLayout.LayoutParams(service.dp(36), service.dp(36))
                 setOnClickListener {
+                    service.triggerKeyHaptic(it)
                     service.clipboardStore.togglePin(index)
-                    renderClipboardItems()
-                }
-            }
-
-            val btnDel = ImageButton(service.themedContext()).apply {
-                setImageResource(R.drawable.ic_close)
-                setBackgroundResource(R.drawable.borderless_item_bg)
-                scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
-                setPadding(service.dp(9), service.dp(9), service.dp(9), service.dp(9))
-                contentDescription = "删除"
-                layoutParams = LinearLayout.LayoutParams(service.dp(36), service.dp(36))
-                setOnClickListener {
-                    service.clipboardStore.deleteAt(index)
                     renderClipboardItems()
                 }
             }
 
             row.addView(tvText)
             row.addView(btnPin)
-            row.addView(btnDel)
+
+            if (!panels.clipSelectionMode) {
+                val btnDel = ImageButton(service.themedContext()).apply {
+                    setImageResource(R.drawable.ic_close)
+                    setBackgroundResource(R.drawable.borderless_item_bg)
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+                    setPadding(service.dp(9), service.dp(9), service.dp(9), service.dp(9))
+                    contentDescription = "删除"
+                    layoutParams = LinearLayout.LayoutParams(service.dp(36), service.dp(36))
+                    setOnClickListener {
+                        service.triggerKeyHaptic(it)
+                        service.clipboardStore.deleteAt(index)
+                        renderClipboardItems()
+                    }
+                }
+                row.addView(btnDel)
+            }
+
+            row.setOnClickListener {
+                if (panels.clipSelectionMode) {
+                    if (item.pinned) return@setOnClickListener
+                    service.triggerKeyHaptic(it)
+                    if (!panels.selectedClipTexts.remove(item.text)) {
+                        panels.selectedClipTexts.add(item.text)
+                    }
+                    if (panels.selectedClipTexts.isEmpty()) {
+                        panels.clearClipSelection()
+                    }
+                    renderClipboardItems()
+                } else {
+                    service.triggerKeyHaptic(it)
+                    commitToolPanelText(item.text)
+                }
+            }
             container.addView(row)
         }
+    }
+
+    private fun renderCommonPhrases(container: LinearLayout) {
+        val store = service.clipboardStore
+        ClipboardStore.COMMON_PHRASES.forEachIndexed { index, (key, label) ->
+            if (index > 0) {
+                container.addView(createHorizontalHairline(service.dp(10)))
+            }
+            val value = store.getPhrase(key)
+            val row = LinearLayout(service.themedContext()).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.borderless_item_bg)
+                isClickable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    service.dp(38),
+                )
+                setPadding(service.dp(12), 0, service.dp(8), 0)
+            }
+            val labelTv = TextView(service.themedContext()).apply {
+                text = label
+                setTextColor(service.themedColor(R.color.text_primary))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                maxLines = 1
+            }
+            val valueTv = TextView(service.themedContext()).apply {
+                text = if (value.isBlank()) label else value
+                setTextColor(service.themedColor(if (value.isBlank()) R.color.text_muted else R.color.text_secondary))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = service.dp(6)
+                    marginEnd = service.dp(8)
+                }
+            }
+            val btnEdit = TextView(service.themedContext()).apply {
+                text = "修改"
+                setTextColor(service.themedColor(R.color.text_secondary))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                gravity = Gravity.CENTER
+                setBackgroundResource(R.drawable.key_action_bg)
+                stateListAnimator = null
+                isClickable = true
+                layoutParams = LinearLayout.LayoutParams(service.dp(48), service.dp(28))
+                setOnClickListener {
+                    service.triggerKeyHaptic(it)
+                    service.openCommonPhraseEditor(key)
+                }
+            }
+            row.addView(labelTv)
+            row.addView(valueTv)
+            row.addView(btnEdit)
+            row.setOnClickListener {
+                service.triggerKeyHaptic(it)
+                if (value.isBlank()) {
+                    service.openCommonPhraseEditor(key)
+                } else {
+                    commitToolPanelText(value)
+                }
+            }
+            container.addView(row)
+        }
+    }
+
+    private fun commitToolPanelText(text: String) {
+        val panels = service.panelController
+        service.enWordPrefix.clear()
+        service.lastCommittedWasSmartAsciiPunct = false
+        service.suppressSmartPunctOnce = false
+        service.currentInputConnection?.commitText(text, 1)
+        panels.clearClipSelection()
+        panels.activePanel = panels.clipReturnPanel
+        panels.syncUi()
     }
 
     internal fun createSidebarItem(

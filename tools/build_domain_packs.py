@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download THUOCL domain lexicons, align pinyin via rime-ice, deduplicate against
+"""Download THUOCL domain lexicons, assign pinyin via pypinyin (MIT), deduplicate against
 ime_dict.bin, and emit compact low-priority overlay TSV packs for rust-ime.
 
 Each output TSV line is: word<TAB>pinyin<TAB>score_u32
@@ -18,7 +18,7 @@ from typing import Dict, List, Set, Tuple
 ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = ROOT / "tools" / "corpus_cache" / "thuocl"
 OUT_DIR = ROOT / "android" / "app" / "src" / "main" / "assets" / "ext_dicts"
-RIME_BASE = ROOT / "tools" / "rime_ice_cache" / "base.dict.yaml"
+PYDEPS_DIR = ROOT / "tools" / "corpus_cache" / "pydeps"
 DICT_BIN = ROOT / "android" / "app" / "src" / "main" / "assets" / "dict" / "ime_dict.bin"
 
 PACKS: List[Tuple[str, str, str, int]] = [
@@ -50,33 +50,19 @@ def load_main_words(bin_path: Path) -> Set[str]:
     return words
 
 
-def load_rime_pinyin(base_yaml: Path) -> Dict[str, str]:
-    py_map: Dict[str, Tuple[int, str]] = {}
-    in_body = False
-    with base_yaml.open("r", encoding="utf-8") as fh:
-        for line in fh:
-            if not in_body:
-                if line.strip() == "...":
-                    in_body = True
-                continue
-            s = line.strip()
-            if not s or s.startswith("#"):
-                continue
-            cols = line.rstrip("\r\n").split("\t")
-            if len(cols) < 2:
-                continue
-            w = cols[0].strip()
-            if not CJK_ONLY_RE.match(w):
-                continue
-            py = re.sub(r"\s+", " ", cols[1].strip().lower().replace("ü", "v"))
-            try:
-                wt = int(cols[2].strip()) if len(cols) >= 3 else 10
-            except ValueError:
-                wt = 10
-            prev = py_map.get(w)
-            if prev is None or wt > prev[0]:
-                py_map[w] = (wt, py)
-    return {w: py for w, (_, py) in py_map.items()}
+def load_pypinyin_map(words: Set[str]) -> Dict[str, str]:
+    import sys
+    if str(PYDEPS_DIR) not in sys.path:
+        sys.path.insert(0, str(PYDEPS_DIR))
+    from pypinyin import lazy_pinyin, Style
+
+    py_map: Dict[str, str] = {}
+    for w in words:
+        syls = lazy_pinyin(w, style=Style.NORMAL, errors="ignore")
+        py = re.sub(r"\s+", " ", " ".join(s.replace("ü", "v") for s in syls).strip().lower())
+        if len(py.split()) == len(w) and py:
+            py_map[w] = py
+    return py_map
 
 
 def fetch_file(filename: str) -> Path:
@@ -94,8 +80,15 @@ def fetch_file(filename: str) -> Path:
 def main() -> None:
     main_words = load_main_words(DICT_BIN)
     print(f"Loaded {len(main_words):,} main words from {DICT_BIN.name}")
-    py_map = load_rime_pinyin(RIME_BASE)
-    print(f"Loaded {len(py_map):,} word->pinyin mappings from {RIME_BASE.name}")
+    raw_words: Set[str] = set()
+    for _, filename, _, _ in PACKS:
+        src = fetch_file(filename)
+        for raw in src.read_text(encoding="utf-8", errors="ignore").splitlines():
+            w = raw.split("\t")[0].strip()
+            if CJK_ONLY_RE.match(w):
+                raw_words.add(w)
+    py_map = load_pypinyin_map(raw_words)
+    print(f"Generated {len(py_map):,} word->pinyin mappings via pypinyin")
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     total_bytes = 0

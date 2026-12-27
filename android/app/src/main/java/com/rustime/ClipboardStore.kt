@@ -137,6 +137,21 @@ class ClipboardStore(private val context: Context) {
         saveToPrefs()
     }
 
+    fun deleteUnpinnedByText(texts: Set<String>) {
+        if (texts.isEmpty()) return
+        val before = items.size
+        items.removeAll { !it.pinned && it.text in texts }
+        if (items.size != before) {
+            saveToPrefs()
+        }
+    }
+
+    fun getPhrase(key: String): String = prefs.getString("phrase_$key", "") ?: ""
+
+    fun savePhrase(key: String, value: String) {
+        prefs.edit().putString("phrase_$key", value.trim()).apply()
+    }
+
     private fun addOrPromote(text: String): Boolean {
         val clipped = if (text.length > MAX_ITEM_CHARS) text.take(MAX_ITEM_CHARS) else text
         val existingIdx = items.indexOfFirst { it.text == clipped }
@@ -225,5 +240,14 @@ class ClipboardStore(private val context: Context) {
         private const val MAX_ITEM_CHARS = 2000
         private const val QUICK_PASTE_WINDOW_MS = 60_000L
         private const val MAX_QUICK_PASTE_APPS = 2
+
+        val COMMON_PHRASES: List<Pair<String, String>> = listOf(
+            "phone" to "手机",
+            "email" to "邮箱",
+            "home" to "家庭地址",
+            "company" to "公司地址",
+            "school" to "学校地址",
+            "invoice" to "发票",
+        )
     }
 }

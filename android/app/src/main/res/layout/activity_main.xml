@@ -6,20 +6,19 @@
     android:background="@color/app_bar_bg"
     android:orientation="vertical">
 
-    <!-- Fixed Top App Bar (58dp) -->
     <LinearLayout
         android:id="@+id/appTopBar"
         android:layout_width="match_parent"
-        android:layout_height="58dp"
+        android:layout_height="56dp"
         android:background="@color/app_bar_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="22dp">
+        android:paddingHorizontal="20dp">
 
         <ImageView
             android:id="@+id/brandIcon"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
             android:contentDescription="@string/app_name"
             android:src="@drawable/ic_brand_header" />
 
@@ -27,7 +26,7 @@
             android:id="@+id/tvWordmark"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="11dp"
+            android:layout_marginStart="10dp"
             android:layout_weight="1"
             android:fontFamily="serif"
             android:letterSpacing="-0.01"
@@ -45,8 +44,8 @@
 
             <TextView
                 android:id="@+id/themeBtnMo"
-                android:layout_width="29dp"
-                android:layout_height="23dp"
+                android:layout_width="32dp"
+                android:layout_height="25dp"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
@@ -59,8 +58,8 @@
 
             <TextView
                 android:id="@+id/themeBtnXuan"
-                android:layout_width="29dp"
-                android:layout_height="23dp"
+                android:layout_width="32dp"
+                android:layout_height="25dp"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
@@ -68,12 +67,6 @@
                 android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
-
-    <View
-        android:id="@+id/appBarDivider"
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/app_line" />
 
     <com.rustime.HostScrollView
         android:id="@+id/mainScrollRoot"
@@ -89,108 +82,455 @@
             android:id="@+id/mainContent"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical">
+            android:orientation="vertical"
+            android:paddingBottom="14dp">
 
-            <!-- Top slot when IME is active: trial box -->
+            <!-- Compact status card: one row, no subtitle -->
+            <LinearLayout
+                android:id="@+id/statusCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:layout_marginTop="14dp"
+                android:layout_marginEnd="16dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="10dp">
+
+                <View
+                    android:id="@+id/statusDot"
+                    android:layout_width="7dp"
+                    android:layout_height="7dp"
+                    android:layout_marginEnd="10dp" />
+
+                <TextView
+                    android:id="@+id/tvStatusTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Aozaink"
+                    android:textColor="@color/app_ink"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/btnSetupPrimary"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="10dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingHorizontal="13dp"
+                    android:text="切换键盘"
+                    android:textColor="@color/app_accent_on"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
+
+            <!-- Letter-paper trial: pure breathing space on top; reserved slim strip for clear button -->
             <LinearLayout
                 android:id="@+id/trialSection"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:paddingStart="22dp"
-                android:paddingTop="28dp"
-                android:paddingEnd="22dp"
-                android:paddingBottom="30dp">
+                android:paddingStart="16dp"
+                android:paddingTop="12dp"
+                android:paddingEnd="16dp">
 
-                <TextView
-                    android:id="@+id/tvTrialTitle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="serif"
-                    android:text="体验键盘"
-                    android:textColor="@color/app_ink"
-                    android:textSize="21sp" />
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="32dp">
+
+                    <TextView
+                        android:id="@+id/btnClearTrial"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:layout_gravity="end|center_vertical"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingHorizontal="11dp"
+                        android:text="清空"
+                        android:textColor="@color/app_red_text"
+                        android:textSize="12sp"
+                        android:visibility="invisible" />
+                </FrameLayout>
 
                 <FrameLayout
                     android:id="@+id/trialBoxContainer"
                     android:layout_width="match_parent"
-                    android:layout_height="184dp"
-                    android:layout_marginTop="18dp">
+                    android:layout_height="wrap_content">
 
-                    <EditText
+                    <com.rustime.InkTrialView
                         android:id="@+id/etTestInput"
                         android:layout_width="match_parent"
-                        android:layout_height="match_parent"
+                        android:layout_height="wrap_content"
                         android:background="@null"
-                        android:fontFamily="sans-serif"
                         android:gravity="top|start"
-                        android:hint="扣个1试试"
-                        android:includeFontPadding="false"
                         android:inputType="textMultiLine|textNoSuggestions"
-                        android:letterSpacing="0.02"
                         android:overScrollMode="never"
-                        android:paddingStart="24dp"
-                        android:paddingTop="14dp"
-                        android:paddingEnd="24dp"
-                        android:paddingBottom="10dp"
+                        android:padding="0dp"
                         android:scrollbars="none"
                         android:textColor="@color/app_ink"
-                        android:textColorHint="@color/app_muted"
-                        android:textSize="16sp" />
+                        android:textSize="17sp" />
                 </FrameLayout>
             </LinearLayout>
 
-            <!-- Top slot when IME is not active: single-step setup prompt -->
+            <!-- Keyboard & feel settings card -->
             <LinearLayout
-                android:id="@+id/setupSection"
+                android:id="@+id/keyboardCard"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:layout_marginTop="10dp"
+                android:layout_marginEnd="16dp"
                 android:orientation="vertical"
-                android:paddingStart="22dp"
-                android:paddingTop="30dp"
-                android:paddingEnd="22dp"
-                android:paddingBottom="30dp"
-                android:visibility="gone">
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="14dp">
 
                 <TextView
-                    android:id="@+id/tvSetupTitle"
+                    android:id="@+id/tvKbTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="serif"
-                    android:text="尚未启用输入法"
+                    android:text="键盘与手感"
                     android:textColor="@color/app_ink"
-                    android:textSize="21sp" />
+                    android:textSize="17sp" />
 
-                <TextView
-                    android:id="@+id/btnSetupPrimary"
-                    android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:layout_marginTop="20dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:paddingHorizontal="18dp"
-                    android:text="去系统设置开启 →"
-                    android:textColor="@color/app_accent_on"
-                    android:textSize="13.5sp"
-                    android:textStyle="bold" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="默认中文键盘"
+                        android:textColor="@color/app_ink_2"
+                        android:textSize="13sp" />
+
+                    <LinearLayout
+                        android:id="@+id/segZhGroup"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:padding="2dp">
+
+                        <TextView
+                            android:id="@+id/segZhT9"
+                            android:layout_width="50dp"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="9键"
+                            android:textSize="12.5sp" />
+
+                        <TextView
+                            android:id="@+id/segZh26"
+                            android:layout_width="50dp"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="26键"
+                            android:textSize="12.5sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="键盘高度"
+                        android:textColor="@color/app_ink_2"
+                        android:textSize="13sp" />
+
+                    <LinearLayout
+                        android:id="@+id/segKbHGroup"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:padding="2dp">
+
+                        <TextView
+                            android:id="@+id/segKbH0"
+                            android:layout_width="50dp"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="紧凑"
+                            android:textSize="12.5sp" />
+
+                        <TextView
+                            android:id="@+id/segKbH1"
+                            android:layout_width="50dp"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="标准"
+                            android:textSize="12.5sp" />
+
+                        <TextView
+                            android:id="@+id/segKbH2"
+                            android:layout_width="50dp"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="加高"
+                            android:textSize="12.5sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="字体大小"
+                        android:textColor="@color/app_ink_2"
+                        android:textSize="13sp" />
+
+                    <LinearLayout
+                        android:id="@+id/segFontGroup"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:padding="2dp">
+
+                        <TextView
+                            android:id="@+id/segFont0"
+                            android:layout_width="50dp"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="小"
+                            android:textSize="12.5sp" />
+
+                        <TextView
+                            android:id="@+id/segFont1"
+                            android:layout_width="50dp"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="中"
+                            android:textSize="12.5sp" />
+
+                        <TextView
+                            android:id="@+id/segFont2"
+                            android:layout_width="50dp"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="大"
+                            android:textSize="12.5sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="按键振动"
+                        android:textColor="@color/app_ink_2"
+                        android:textSize="13sp" />
+
+                    <LinearLayout
+                        android:id="@+id/segHapGroup"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:padding="2dp">
+
+                        <TextView
+                            android:id="@+id/segHap0"
+                            android:layout_width="40dp"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="关"
+                            android:textSize="12.5sp" />
+
+                        <TextView
+                            android:id="@+id/segHap1"
+                            android:layout_width="40dp"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="轻"
+                            android:textSize="12.5sp" />
+
+                        <TextView
+                            android:id="@+id/segHap2"
+                            android:layout_width="40dp"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="中"
+                            android:textSize="12.5sp" />
+
+                        <TextView
+                            android:id="@+id/segHap3"
+                            android:layout_width="40dp"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="强"
+                            android:textSize="12.5sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/toggleGridContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical" />
             </LinearLayout>
 
-            <View
-                android:id="@+id/topSectionDivider"
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:background="@color/app_line" />
-
-            <!-- Shortcut phrases -->
+            <!-- Domain packs card -->
             <LinearLayout
+                android:id="@+id/domainCard"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="16dp"
                 android:orientation="vertical"
-                android:paddingStart="22dp"
-                android:paddingTop="28dp"
-                android:paddingEnd="22dp"
-                android:paddingBottom="30dp">
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="14dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvDomainTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="serif"
+                        android:text="词包与词库"
+                        android:textColor="@color/app_ink"
+                        android:textSize="17sp" />
+
+                    <TextView
+                        android:id="@+id/tvDomainSummary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/app_muted"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <com.rustime.HostFlowLayout
+                    android:id="@+id/domainGridContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp" />
+            </LinearLayout>
+
+            <!-- Symbol & key-grid tuning entry row -->
+            <LinearLayout
+                android:id="@+id/tuneEntryCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="16dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="13dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvTuneEntryTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="serif"
+                        android:text="符号与键位"
+                        android:textColor="@color/app_ink"
+                        android:textSize="17sp" />
+
+                    <TextView
+                        android:id="@+id/tvTuneEntryPreview"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="5dp"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/app_muted"
+                        android:textSize="12.5sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvTuneEntryArrow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:text="›"
+                    android:textColor="@color/app_faint"
+                    android:textSize="22sp" />
+            </LinearLayout>
+
+            <!-- Shortcut phrases card -->
+            <LinearLayout
+                android:id="@+id/phraseCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="16dp"
+                android:orientation="vertical"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="14dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -206,7 +546,7 @@
                         android:fontFamily="serif"
                         android:text="快捷短语"
                         android:textColor="@color/app_ink"
-                        android:textSize="21sp" />
+                        android:textSize="17sp" />
 
                     <TextView
                         android:id="@+id/tvShortcutCount"
@@ -218,126 +558,448 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/phraseFormRow"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="18dp"
-                    android:orientation="vertical">
+                    android:layout_marginTop="12dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <EditText
+                        android:id="@+id/etShortcutCode"
+                        android:layout_width="84dp"
+                        android:layout_height="42dp"
+                        android:background="@null"
+                        android:gravity="center_vertical"
+                        android:hint="短码"
+                        android:includeFontPadding="false"
+                        android:inputType="textNoSuggestions|textVisiblePassword"
+                        android:maxLines="1"
+                        android:paddingHorizontal="11dp"
+                        android:singleLine="true"
+                        android:textColor="@color/app_ink"
+                        android:textColorHint="@color/app_muted"
+                        android:textSize="12.5sp"
+                        android:typeface="monospace" />
+
+                    <TextView
+                        android:id="@+id/tvPhraseArrow"
+                        android:layout_width="20dp"
+                        android:layout_height="42dp"
+                        android:gravity="center"
+                        android:text="→"
+                        android:textColor="@color/app_faint"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etShortcutText"
+                        android:layout_width="0dp"
+                        android:layout_height="42dp"
+                        android:layout_weight="1"
+                        android:background="@null"
+                        android:gravity="center_vertical"
+                        android:hint="想说的话"
+                        android:includeFontPadding="false"
+                        android:inputType="text"
+                        android:maxLines="1"
+                        android:paddingHorizontal="11dp"
+                        android:singleLine="true"
+                        android:textColor="@color/app_ink"
+                        android:textColorHint="@color/app_muted"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/btnAddShortcut"
+                        android:layout_width="62dp"
+                        android:layout_height="42dp"
+                        android:layout_marginStart="8dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:text="添加"
+                        android:textColor="@color/app_accent_on"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <FrameLayout
+                    android:id="@+id/shortcutEmptyView"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="12dp"
+                    android:paddingHorizontal="12dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
-                        android:layout_height="40dp"
+                        android:layout_height="match_parent"
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
 
-                        <EditText
-                            android:id="@+id/etShortcutCode"
-                            android:layout_width="64dp"
-                            android:layout_height="match_parent"
-                            android:background="@null"
-                            android:gravity="center_vertical|start"
-                            android:hint="短码"
-                            android:includeFontPadding="false"
-                            android:inputType="textNoSuggestions|textVisiblePassword"
-                            android:maxLines="1"
-                            android:padding="0dp"
-                            android:singleLine="true"
-                            android:textColor="@color/app_ink"
-                            android:textColorHint="@color/app_muted"
-                            android:textSize="13sp"
-                            android:typeface="monospace" />
+                        <TextView
+                            android:id="@+id/tvSampleCode"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:text="yx"
+                            android:textColor="@color/app_red_text"
+                            android:textSize="12.5sp" />
 
                         <TextView
-                            android:id="@+id/tvPhraseArrow"
-                            android:layout_width="24dp"
-                            android:layout_height="match_parent"
-                            android:gravity="center"
+                            android:id="@+id/tvSampleArrow"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginHorizontal="10dp"
                             android:text="→"
                             android:textColor="@color/app_faint"
                             android:textSize="12sp" />
 
-                        <EditText
-                            android:id="@+id/etShortcutText"
+                        <TextView
+                            android:id="@+id/tvSampleText"
                             android:layout_width="0dp"
-                            android:layout_height="match_parent"
+                            android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:background="@null"
-                            android:gravity="center_vertical|start"
-                            android:hint="想说的话"
-                            android:includeFontPadding="false"
-                            android:inputType="text"
-                            android:maxLines="1"
-                            android:padding="0dp"
-                            android:singleLine="true"
-                            android:textColor="@color/app_ink"
-                            android:textColorHint="@color/app_muted"
-                            android:textSize="13.5sp" />
+                            android:textColor="@color/app_ink_2"
+                            android:textSize="12.5sp" />
 
                         <TextView
-                            android:id="@+id/btnAddShortcut"
+                            android:id="@+id/btnFillSample"
                             android:layout_width="wrap_content"
-                            android:layout_height="match_parent"
+                            android:layout_height="28dp"
                             android:clickable="true"
                             android:focusable="true"
                             android:gravity="center"
-                            android:paddingStart="14dp"
-                            android:text="添加"
+                            android:paddingHorizontal="9dp"
+                            android:text="填入示例"
                             android:textColor="@color/app_red_text"
-                            android:textSize="13.5sp"
-                            android:textStyle="bold" />
+                            android:textSize="12sp" />
                     </LinearLayout>
-
-                    <View
-                        android:id="@+id/phraseUnderline"
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:background="@color/app_field_bottom" />
-                </LinearLayout>
+                </FrameLayout>
 
                 <LinearLayout
                     android:id="@+id/shortcutListContainer"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
                     android:orientation="vertical" />
             </LinearLayout>
+
+            <!-- Version number only, inside scrollable content -->
+            <TextView
+                android:id="@+id/tvAppVersion"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="18dp"
+                android:layout_marginTop="12dp"
+                android:fontFamily="monospace"
+                android:textColor="@color/app_muted"
+                android:textSize="11sp" />
         </LinearLayout>
     </com.rustime.HostScrollView>
 
-    <View
-        android:id="@+id/footerDivider"
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/app_line" />
-
+    <!-- Full-page symbol & key tuning page (shares top-level window) -->
     <LinearLayout
-        android:id="@+id/footerBar"
+        android:id="@+id/customizeRoot"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/app_bg"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="22dp"
-        android:paddingTop="14dp"
-        android:paddingEnd="22dp"
-        android:paddingBottom="16dp">
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:visibility="gone">
 
-        <TextView
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="14dp">
+
+            <ImageButton
+                android:id="@+id/btnTuneBack"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="返回"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_chevron_left" />
+
+            <TextView
+                android:id="@+id/tvTunePageTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:fontFamily="serif"
+                android:text="符号与键位"
+                android:textColor="@color/app_ink"
+                android:textSize="20sp" />
+
+            <TextView
+                android:id="@+id/segTuneModeTrial"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="试打"
+                android:textSize="12.5sp" />
+
+            <TextView
+                android:id="@+id/btnTuneReset"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="6dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="重置"
+                android:textColor="@color/app_red_text"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="16dp">
+
+            <LinearLayout
+                android:id="@+id/segTunePanelGroup"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="2dp">
+
+                <TextView
+                    android:id="@+id/segTunePanelNum"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:paddingHorizontal="14dp"
+                    android:text="数字"
+                    android:textSize="12.5sp" />
+
+                <TextView
+                    android:id="@+id/segTunePanelT9"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:paddingHorizontal="14dp"
+                    android:text="九键"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <LinearLayout
+                android:id="@+id/segTuneKindGroup"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/segTuneKindKeys"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:paddingHorizontal="12dp"
+                    android:text="键宽"
+                    android:textSize="12.5sp" />
+
+                <TextView
+                    android:id="@+id/segTuneKindSymbols"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:paddingHorizontal="12dp"
+                    android:text="符号"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <com.rustime.HostScrollView
+            android:id="@+id/tuneScroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="10dp"
             android:layout_weight="1"
-            android:fontFamily="monospace"
-            android:letterSpacing="0.06"
-            android:text="© 2026 AoZai"
-            android:textColor="@color/app_muted"
-            android:textSize="11sp" />
+            android:clipToPadding="false"
+            android:overScrollMode="never"
+            android:scrollbars="none">
 
-        <TextView
-            android:id="@+id/tvAppVersion"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:letterSpacing="0.06"
-            android:textColor="@color/app_muted"
-            android:textSize="11sp" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingBottom="20dp">
+
+                <LinearLayout
+                    android:id="@+id/tuneUnionCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_marginEnd="16dp"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:id="@+id/tunePreviewCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="8dp">
+
+                        <com.rustime.KeyboardTunePreviewView
+                            android:id="@+id/tunePreview"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+
+                    <View
+                        android:id="@+id/tuneUnionDivider"
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="14dp"
+                        android:layout_marginEnd="14dp"
+                        android:background="@color/app_line" />
+
+                    <LinearLayout
+                        android:id="@+id/tuneEditContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="14dp"
+                        android:paddingVertical="12dp">
+
+                        <LinearLayout
+                            android:id="@+id/tuneSymbolCard"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/tvTuneSymTitle"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:fontFamily="serif"
+                                    android:text="左侧符号"
+                                    android:textColor="@color/app_ink"
+                                    android:textSize="17sp" />
+
+                                <TextView
+                                    android:id="@+id/tvTuneSymCount"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="monospace"
+                                    android:textColor="@color/app_muted"
+                                    android:textSize="11sp" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/tuneSymbolGrid"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:orientation="vertical" />
+                        </LinearLayout>
+
+                        <View
+                            android:id="@+id/tunePoolDivider"
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:layout_marginTop="12dp"
+                            android:background="@color/app_line_soft" />
+
+                        <LinearLayout
+                            android:id="@+id/tunePoolCard"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:id="@+id/tvTunePoolTitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="serif"
+                                android:text="符号池"
+                                android:textColor="@color/app_ink"
+                                android:textSize="15sp" />
+
+                            <LinearLayout
+                                android:id="@+id/tunePoolGrid"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:orientation="vertical" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/tuneStepCard"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical">
+
+                            <LinearLayout
+                                android:id="@+id/tuneStepContainer"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/tuneTrialContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:visibility="gone">
+
+                    <FrameLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="32dp">
+
+                        <TextView
+                            android:id="@+id/btnClearCustomTrial"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:layout_gravity="end|center_vertical"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingHorizontal="11dp"
+                            android:text="清空"
+                            android:textColor="@color/app_red_text"
+                            android:textSize="12sp" />
+                    </FrameLayout>
+
+                    <com.rustime.InkTrialView
+                        android:id="@+id/customTrialInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@null"
+                        android:gravity="top|start"
+                        android:inputType="textMultiLine|textNoSuggestions"
+                        android:overScrollMode="never"
+                        android:padding="0dp"
+                        android:scrollbars="none"
+                        android:textColor="@color/app_ink"
+                        android:textSize="17sp" />
+                </LinearLayout>            </LinearLayout>
+        </com.rustime.HostScrollView>
     </LinearLayout>
 </LinearLayout>

@@ -1018,6 +1018,16 @@ impl ImeEngine {
             display.push('\'');
         }
         self.cached_display = display;
+        if self.locked_syllables.is_empty() {
+            if let Some(first_seg) = self.cached_display.split('\'').next() {
+                if let Some(pos) = self.cached_syllables.iter().position(|s| s == first_seg) {
+                    if pos > 0 {
+                        let active = self.cached_syllables.remove(pos);
+                        self.cached_syllables.insert(0, active);
+                    }
+                }
+            }
+        }
         crate::emoji::inject_emojis_into_candidates(
             &mut self.cached_candidates,
             self.emoji_candidates_enabled,

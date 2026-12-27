@@ -45,6 +45,14 @@ internal class TouchGestureRouter(
         this.flickOverlay = flickOverlay
     }
 
+    private var quickMenuCleanup: (() -> Unit)? = null
+
+    internal fun dismissQuickMenu() {
+        val c = quickMenuCleanup
+        quickMenuCleanup = null
+        c?.invoke()
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     internal fun attachT9DigitGridTouch(
         t9DigitGrid: LinearLayout,
@@ -436,6 +444,18 @@ internal class TouchGestureRouter(
         var swypePathLen = 0f
         var lastMoveX = 0f
         var lastMoveY = 0f
+        var movedBeyondSlop = false
+        var longPressFired = false
+
+        var quickMenuOpen = false
+        var quickMenuIdx = 1
+        var menuCells: List<TextView> = emptyList()
+        var menuAnchorBtn: Button? = null
+        var menuAnchorCh: Char? = null
+        var menuLeft = 0
+        var menuTop = 0
+        var menuGroupW = 0
+        var menuH = 0
 
         val swipeUpPreviewThreshold = service.dp(18).toFloat()
         val swipeUpCommitThreshold = service.dp(20).toFloat()
@@ -443,6 +463,13 @@ internal class TouchGestureRouter(
         val swypeUpDiagHorizPx = service.dp(16).toFloat()
         val swypeLongPathPx = service.dp(48).toFloat()
         val swipeUpMaxPathPx = service.dp(48).toFloat()
+        val tapSlopPx = service.dp(10).toFloat()
+        val longPressMs = 360L
+
+        fun isZh26Panel(): Boolean = service.panelController.activePanel == ActivePanel.QWERTY_CHINESE
+
+        fun swypeFeatureOnForPanel(): Boolean =
+            if (isZh26Panel()) service.zhSwypeEnabled else service.enSwypeEnabled
 
         fun canSwype(): Boolean {
             val panel = service.panelController.activePanel
@@ -485,10 +512,182 @@ internal class TouchGestureRouter(
             swypePoints.clear()
             swypePathLen = 0f
             inSwype = false
-            if (service.panelController.activePanel == ActivePanel.QWERTY_CHINESE) {
+            if (isZh26Panel()) {
                 service.handleZhSwypeTrajectory(normalized, enNormKeyCenters)
             } else {
                 service.handleEnSwypeTrajectory(normalized, enNormKeyCenters)
+            }
+        }
+
+        fun prepareDirectCommit() {
+            enSwypeOverlay.cancelTrail()
+            service.clearEnSwypeState()
+            service.confirmPendingZhSwype()
+            if (isZh26Panel()) {
+                if (service.nativeIme.getState().digits.isNotEmpty()) {
+                    service.applyImeState(service.nativeIme.commitTopOrSpace())
+                }
+                if (service.nativeIme.getState().digits.isNotEmpty()) {
+                    service.applyImeState(service.nativeIme.clear())
+                }
+            }
+        }
+
+        fun commitQuickChoice(idx: Int) {
+            val ch = menuAnchorCh ?: return
+            val isZh = isZh26Panel()
+            val lowerText = ch.lowercaseChar().toString()
+            val upperText = ch.uppercaseChar().toString()
+            val midSym = QuickSymbols.symbolFor(ch, isZh)
+            prepareDirectCommit()
+            when (idx) {
+                0 -> service.currentInputConnection?.commitText(upperText, 1)
+                2 -> service.currentInputConnection?.commitText(lowerText, 1)
+                else -> service.commitSmartSymbol(midSym, recordUsage = true)
+            }
+            service.panelController.syncUi()
+        }
+
+        fun commitDirectSymbolSwipe(ch: Char) {
+            val sym = QuickSymbols.symbolFor(ch, isZh26Panel())
+            prepareDirectCommit()
+            service.commitSmartSymbol(sym, recordUsage = true)
+            service.panelController.syncUi()
+        }
+
+        val autoDismissRunnable = Runnable { dismissQuickMenu() }
+
+        fun closeQuickMenuLocal() {
+            service.repeatHandler.removeCallbacks(autoDismissRunnable)
+            quickMenuOpen = false
+            longPressFired = false
+            menuCells = emptyList()
+            menuAnchorBtn = null
+            menuAnchorCh = null
+            hideFlickOverlay()
+        }
+
+        quickMenuCleanup = {
+            closeQuickMenuLocal()
+        }
+
+        fun renderQuickMenu(anchor: Button, ch: Char, selIdx: Int) {
+            val overlay = flickOverlay ?: return
+            val root = keyboardRoot ?: return
+            hideFlickOverlay()
+            overlay.visibility = View.VISIBLE
+
+            val isZh = isZh26Panel()
+            val labels = listOf(
+                ch.uppercaseChar().toString(),
+                QuickSymbols.symbolFor(ch, isZh),
+                ch.lowercaseChar().toString(),
+            )
+            val (cx, cy) = centerRelativeTo(anchor, root)
+            val cellW = service.dp(50)
+            val cellH = service.dp(44)
+            val gap = service.dp(4)
+            val groupW = cellW * 3 + gap * 2
+            val ovW = overlay.width.coerceAtLeast(root.width).coerceAtLeast(service.dp(200))
+            val ovH = overlay.height.coerceAtLeast(root.height).coerceAtLeast(service.dp(200))
+
+            val left0 = (cx - groupW / 2f).toInt()
+                .coerceIn(service.dp(4), (ovW - groupW - service.dp(4)).coerceAtLeast(service.dp(4)))
+            val top = (cy - anchor.height / 2f - cellH - service.dp(4)).toInt()
+                .coerceIn(service.dp(4), (ovH - cellH - service.dp(4)).coerceAtLeast(service.dp(4)))
+
+            val cells = ArrayList<TextView>(3)
+            for (i in 0 until 3) {
+                val tv = TextView(service.themedContext()).apply {
+                    text = labels[i]
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (i == 1) 19f else 20f)
+                    gravity = Gravity.CENTER
+                    setBackgroundResource(R.drawable.flick_bubble_bg)
+                    isSelected = i == selIdx
+                    setTextColor(service.themedColor(R.color.text_primary))
+                    setOnClickListener {
+                        if (quickMenuOpen) {
+                            commitQuickChoice(i)
+                            closeQuickMenuLocal()
+                        }
+                    }
+                }
+                val lp = FrameLayout.LayoutParams(cellW, cellH)
+                lp.leftMargin = left0 + i * (cellW + gap)
+                lp.topMargin = top
+                overlay.addView(tv, lp)
+                cells.add(tv)
+            }
+            menuCells = cells
+            menuLeft = left0
+            menuTop = top
+            menuGroupW = groupW
+            menuH = cellH
+            quickMenuIdx = selIdx
+            service.repeatHandler.removeCallbacks(autoDismissRunnable)
+            service.repeatHandler.postDelayed(autoDismissRunnable, 12_000L)
+        }
+
+        fun openQuickMenu(anchor: Button, ch: Char, selIdx: Int) {
+            quickMenuOpen = true
+            menuAnchorBtn = anchor
+            menuAnchorCh = ch
+            inSwype = false
+            swypePoints.clear()
+            swypePathLen = 0f
+            renderQuickMenu(anchor, ch, selIdx)
+        }
+
+        fun updateMenuSelection(fx: Float, fy: Float, xInArea: Float) {
+            val anchor = menuAnchorBtn ?: return
+            val cellW = service.dp(50)
+            val sel = if (fx >= menuLeft - service.dp(16) && fx <= menuLeft + menuGroupW + service.dp(16) &&
+                fy >= menuTop - service.dp(36) && fy <= menuTop + menuH + service.dp(24)
+            ) {
+                (((fx - menuLeft).toFloat() / menuGroupW.coerceAtLeast(1)) * 3f).toInt().coerceIn(0, 2)
+            } else {
+                val anchorCxInArea = run {
+                    var l = 0f
+                    var c: View? = anchor
+                    while (c != null && c !== enLetterArea) {
+                        l += c.left
+                        c = c.parent as? View
+                    }
+                    l + anchor.width / 2f
+                }
+                val dx = xInArea - anchorCxInArea
+                when {
+                    dx < -cellW * 0.55f -> 0
+                    dx > cellW * 0.55f -> 2
+                    else -> 1
+                }
+            }
+            if (sel != quickMenuIdx) {
+                quickMenuIdx = sel
+                menuCells.forEachIndexed { i, tv ->
+                    tv.isSelected = i == sel
+                    tv.refreshDrawableState()
+                }
+            }
+        }
+
+        val longPressRunnable = Runnable {
+            val anchor = downBtn
+            val ch = downChar
+            if (activePointerId != MotionEvent.INVALID_POINTER_ID &&
+                !inSwype &&
+                !movedBeyondSlop &&
+                !quickMenuOpen &&
+                anchor != null &&
+                ch != null &&
+                ch.lowercaseChar() in 'a'..'z'
+            ) {
+                longPressFired = true
+                swypePoints.clear()
+                swypePathLen = 0f
+                service.triggerKeyHaptic(anchor)
+                openQuickMenu(anchor, ch, 1)
             }
         }
 
@@ -499,13 +698,15 @@ internal class TouchGestureRouter(
             startY: Float,
             chSwipe: Char?,
         ) {
-            val isZh26 = service.panelController.activePanel == ActivePanel.QWERTY_CHINESE
+            val isZh26 = isZh26Panel()
             val upDist = startY - upY
             val horizDist = abs(upX - startX)
             if (chSwipe != null &&
                 upDist >= swipeUpCommitThreshold && upDist > horizDist * 1.15f
             ) {
-                if (isZh26) {
+                if (!swypeFeatureOnForPanel()) {
+                    commitDirectSymbolSwipe(chSwipe)
+                } else if (isZh26) {
                     service.confirmPendingZhSwype()
                     if (service.nativeIme.getState().digits.isNotEmpty()) {
                         service.applyImeState(service.nativeIme.commitTopOrSpace())
@@ -549,9 +750,63 @@ internal class TouchGestureRouter(
             }
         }
 
+        fun resetPointerTracking() {
+            activePointerId = MotionEvent.INVALID_POINTER_ID
+            activePressedBtn?.isPressed = false
+            activePressedBtn = null
+            downBtn = null
+            downChar = null
+            inSwype = false
+            swypePoints.clear()
+            swypePathLen = 0f
+            movedBeyondSlop = false
+            longPressFired = false
+        }
+
+        fun handlePointerFinish(upX: Float, upY: Float, upTimeMs: Long) {
+            service.repeatHandler.removeCallbacks(longPressRunnable)
+            if (quickMenuOpen) {
+                val areaLoc = IntArray(2)
+                enLetterArea.getLocationOnScreen(areaLoc)
+                val ovLoc = IntArray(2)
+                flickOverlay?.getLocationOnScreen(ovLoc)
+                val fx = areaLoc[0] + upX - ovLoc[0]
+                val fy = areaLoc[1] + upY - ovLoc[1]
+                updateMenuSelection(fx, fy, upX)
+                val nearMenu = fy <= menuTop + menuH + service.dp(8) &&
+                    fy >= menuTop - service.dp(40) &&
+                    fx >= menuLeft - service.dp(12) &&
+                    fx <= menuLeft + menuGroupW + service.dp(12)
+                val slidHoriz = abs(upX - downX) >= service.dp(18)
+                if (nearMenu || (longPressFired && slidHoriz)) {
+                    commitQuickChoice(quickMenuIdx)
+                    closeQuickMenuLocal()
+                } else {
+                    longPressFired = false
+                }
+                resetPointerTracking()
+                return
+            }
+            activePressedBtn?.isPressed = false
+            activePressedBtn = null
+            hideFlickOverlay()
+            if (inSwype) {
+                finishSwypeAt(upX, upY, upTimeMs)
+                resetPointerTracking()
+            } else {
+                val startX = downX
+                val startY = downY
+                val chSwipe = downChar
+                resetPointerTracking()
+                commitEnPointer(upX, upY, startX, startY, chSwipe)
+            }
+        }
+
         enLetterArea.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    service.repeatHandler.removeCallbacks(longPressRunnable)
+                    if (quickMenuOpen) closeQuickMenuLocal() else dismissQuickMenu()
                     activePointerId = event.getPointerId(0)
                     downX = event.getX(0)
                     downY = event.getY(0)
@@ -561,18 +816,24 @@ internal class TouchGestureRouter(
                     swypePathLen = 0f
                     lastMoveX = downX
                     lastMoveY = downY
+                    movedBeyondSlop = false
+                    longPressFired = false
                     swypePoints.add(downX)
                     swypePoints.add(downY)
                     swypePoints.add(downTimeMs.toFloat())
                     downBtn = findNearestButton(downX, downY, enLetterButtons, enLetterArea)
-                    downChar = downBtn?.tag?.toString()?.firstOrNull()
+                    downChar = downBtn?.tag?.toString()?.firstOrNull()?.lowercaseChar()
                     activePressedBtn?.isPressed = false
                     activePressedBtn = downBtn
                     activePressedBtn?.isPressed = true
                     service.triggerKeyHaptic(downBtn ?: enLetterArea)
+                    if (downChar != null && downChar!!.lowercaseChar() in 'a'..'z') {
+                        service.repeatHandler.postDelayed(longPressRunnable, longPressMs)
+                    }
                     true
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
+                    service.repeatHandler.removeCallbacks(longPressRunnable)
                     if (inSwype) {
                         return@setOnTouchListener true
                     }
@@ -583,7 +844,7 @@ internal class TouchGestureRouter(
                     } else {
                         -1
                     }
-                    if (prevIdx >= 0) {
+                    if (prevIdx >= 0 && !longPressFired && !quickMenuOpen) {
                         commitEnPointer(
                             event.getX(prevIdx),
                             event.getY(prevIdx),
@@ -593,7 +854,7 @@ internal class TouchGestureRouter(
                         )
                     }
                     activePressedBtn?.isPressed = false
-                    hideFlickOverlay()
+                    if (!quickMenuOpen) hideFlickOverlay()
 
                     val newIdx = event.actionIndex
                     activePointerId = event.getPointerId(newIdx)
@@ -601,16 +862,21 @@ internal class TouchGestureRouter(
                     downY = event.getY(newIdx)
                     downTimeMs = event.eventTime
                     inSwype = false
+                    longPressFired = false
+                    movedBeyondSlop = false
                     lastMoveX = downX
                     lastMoveY = downY
                     swypePoints.add(downX)
                     swypePoints.add(downY)
                     swypePoints.add(downTimeMs.toFloat())
                     downBtn = findNearestButton(downX, downY, enLetterButtons, enLetterArea)
-                    downChar = downBtn?.tag?.toString()?.firstOrNull()
+                    downChar = downBtn?.tag?.toString()?.firstOrNull()?.lowercaseChar()
                     activePressedBtn = downBtn
                     activePressedBtn?.isPressed = true
                     service.triggerKeyHaptic(downBtn ?: enLetterArea)
+                    if (downChar != null && downChar!!.lowercaseChar() in 'a'..'z') {
+                        service.repeatHandler.postDelayed(longPressRunnable, longPressMs)
+                    }
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -618,6 +884,23 @@ internal class TouchGestureRouter(
                     if (idx < 0) return@setOnTouchListener true
                     val x = event.getX(idx)
                     val y = event.getY(idx)
+
+                    if (quickMenuOpen) {
+                        val areaLoc = IntArray(2)
+                        enLetterArea.getLocationOnScreen(areaLoc)
+                        val ovLoc = IntArray(2)
+                        flickOverlay?.getLocationOnScreen(ovLoc)
+                        updateMenuSelection(areaLoc[0] + x - ovLoc[0], areaLoc[1] + y - ovLoc[1], x)
+                        return@setOnTouchListener true
+                    }
+
+                    val dx = x - downX
+                    val dy = y - downY
+                    if (hypot(dx, dy) >= tapSlopPx) {
+                        movedBeyondSlop = true
+                        service.repeatHandler.removeCallbacks(longPressRunnable)
+                    }
+
                     val swypeAllowed = canSwype()
                     if (swypeAllowed) {
                         val beforeCount = swypePoints.size
@@ -676,10 +959,21 @@ internal class TouchGestureRouter(
 
                     if (!inSwype) {
                         val upDist = downY - y
+                        val downDist = y - downY
                         val horizDist = abs(x - downX)
                         val anchor = downBtn
                         val ch = downChar
+                        val isZh = isZh26Panel()
+                        val quickOffSwipe = !swypeFeatureOnForPanel()
                         val ratio = if (swypeAllowed) 1.35f else 1.15f
+
+                        if (quickOffSwipe && anchor != null && ch != null &&
+                            downDist >= swipeUpCommitThreshold && downDist > horizDist * 1.15f
+                        ) {
+                            openQuickMenu(anchor, ch, 1)
+                            return@setOnTouchListener true
+                        }
+
                         if (anchor != null && ch != null &&
                             upDist >= swipeUpPreviewThreshold &&
                             upDist > horizDist * ratio &&
@@ -690,7 +984,12 @@ internal class TouchGestureRouter(
                                 activePressedBtn = anchor
                                 activePressedBtn?.isPressed = true
                             }
-                            showEnSwipeUpOverlay(anchor, ch.uppercaseChar())
+                            val label = if (quickOffSwipe) {
+                                QuickSymbols.symbolFor(ch, isZh)
+                            } else {
+                                ch.uppercaseChar().toString()
+                            }
+                            showEnSwipeUpOverlay(anchor, label)
                         } else {
                             hideFlickOverlay()
                             val nearest = findNearestButton(x, y, enLetterButtons, enLetterArea)
@@ -707,79 +1006,21 @@ internal class TouchGestureRouter(
                     val upIdx = event.actionIndex
                     val upId = event.getPointerId(upIdx)
                     if (upId == activePointerId) {
-                        activePressedBtn?.isPressed = false
-                        activePressedBtn = null
-                        hideFlickOverlay()
-                        if (inSwype) {
-                            activePointerId = MotionEvent.INVALID_POINTER_ID
-                            downBtn = null
-                            downChar = null
-                            finishSwypeAt(event.getX(upIdx), event.getY(upIdx), event.eventTime)
-                        } else {
-                            val startX = downX
-                            val startY = downY
-                            val chSwipe = downChar
-                            activePointerId = MotionEvent.INVALID_POINTER_ID
-                            downBtn = null
-                            downChar = null
-                            swypePoints.clear()
-                            swypePathLen = 0f
-                            commitEnPointer(event.getX(upIdx), event.getY(upIdx), startX, startY, chSwipe)
-                        }
+                        handlePointerFinish(event.getX(upIdx), event.getY(upIdx), event.eventTime)
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    activePressedBtn?.isPressed = false
-                    activePressedBtn = null
-                    hideFlickOverlay()
-                    val idx = if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
-                        event.findPointerIndex(activePointerId)
-                    } else {
-                        -1
-                    }
-                    if (idx >= 0) {
-                        if (inSwype) {
-                            activePointerId = MotionEvent.INVALID_POINTER_ID
-                            downBtn = null
-                            downChar = null
-                            finishSwypeAt(event.getX(idx), event.getY(idx), event.eventTime)
-                        } else {
-                            val startX = downX
-                            val startY = downY
-                            val chSwipe = downChar
-                            activePointerId = MotionEvent.INVALID_POINTER_ID
-                            downBtn = null
-                            downChar = null
-                            swypePoints.clear()
-                            swypePathLen = 0f
-                            commitEnPointer(event.getX(idx), event.getY(idx), startX, startY, chSwipe)
-                        }
-                    } else {
-                        if (inSwype) {
-                            enSwypeOverlay.cancelTrail()
-                        }
-                        activePointerId = MotionEvent.INVALID_POINTER_ID
-                        downBtn = null
-                        downChar = null
-                        inSwype = false
-                        swypePoints.clear()
-                        swypePathLen = 0f
-                    }
+                    handlePointerFinish(event.x, event.y, event.eventTime)
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    service.repeatHandler.removeCallbacks(longPressRunnable)
+                    closeQuickMenuLocal()
                     if (inSwype) {
                         enSwypeOverlay.cancelTrail()
                     }
-                    activePointerId = MotionEvent.INVALID_POINTER_ID
-                    activePressedBtn?.isPressed = false
-                    activePressedBtn = null
-                    downBtn = null
-                    downChar = null
-                    inSwype = false
-                    swypePoints.clear()
-                    swypePathLen = 0f
+                    resetPointerTracking()
                     hideFlickOverlay()
                     true
                 }
@@ -856,7 +1097,7 @@ internal class TouchGestureRouter(
         overlay.addView(bubble, lp)
     }
 
-    internal fun showEnSwipeUpOverlay(anchor: Button, upperChar: Char) {
+    internal fun showEnSwipeUpOverlay(anchor: Button, labelText: CharSequence) {
         val overlay = flickOverlay ?: return
         val root = keyboardRoot ?: return
         overlay.removeAllViews()
@@ -871,7 +1112,7 @@ internal class TouchGestureRouter(
             .coerceIn(service.dp(4), (overlay.height - bh - service.dp(4)).coerceAtLeast(service.dp(4)))
 
         val bubble = TextView(service.themedContext()).apply {
-            text = upperChar.toString()
+            text = labelText
             typeface = Typeface.DEFAULT_BOLD
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
             gravity = Gravity.CENTER

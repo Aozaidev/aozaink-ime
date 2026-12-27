@@ -5,6 +5,15 @@
         <item name="android:windowBackground">@color/app_bg</item>
     </style>
 
+    <style name="Theme.RustIme.PhraseDialog" parent="@android:style/Theme.Dialog">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.35</item>
+    </style>
+
     <style name="KbKeyBase">
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_height">match_parent</item>

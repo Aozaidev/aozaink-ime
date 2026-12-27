@@ -75,8 +75,23 @@ class SymbolCatalog(context: Context) {
         )
 
         val MATH_SIDEBAR_SYMBOLS = listOf(
-            "+", "-", "×", "÷", "=", "%", "(", ")", "<", ">", "±", "≠", "≤", "≥", "≈", "^", "√", "π", "°", "∞", ":", "/",
+            "+", "-", "×", "÷", "/", "=", ":", "%", "(", ")", "<", ">", "±", "≠", "≤", "≥", "≈", "^", "√", "π", "°", "∞",
         )
+
+        fun poolSymbols(): List<String> = buildList {
+            addAll(MATH_SIDEBAR_SYMBOLS)
+            addAll(ENGLISH_SYMBOLS)
+            addAll(CHINESE_SYMBOLS)
+            addAll(MATH_SYMBOLS)
+            addAll(listOf("…", "—", "·", "￥", "€", "£", "°", "℃", "©", "®", "™", "★", "☆", "→", "←", "↑", "↓"))
+        }.distinct().filter { it !in listOf("＠", "＃", "％", "＆", "＊") }
+
+        fun t9PoolSymbols(): List<String> = buildList {
+            addAll(T9_IDLE_SYMBOLS)
+            addAll(CHINESE_SYMBOLS)
+            addAll(ENGLISH_SYMBOLS)
+            addAll(listOf("+", "-", "×", "÷", "=", ":", "/", "%", "…", "—", "·", "￥", "€", "£", "°", "★", "☆", "→", "←", "↑", "↓"))
+        }.distinct().filter { it !in listOf("＠", "＃", "％", "＆", "＊") }
 
         private val DEFAULT_RECENT = listOf(
             "，", "。", "？", "！", "：", ";", "~", "@", "/", "-", "（", "）", "+", "=", "_", "#",

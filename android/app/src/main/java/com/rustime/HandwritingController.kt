@@ -24,6 +24,8 @@ internal class HandwritingController(
     internal var hwReplacementCandidates: List<String> = emptyList()
     internal var hwSelectedReplacementIndex: Int = -1
     internal var hwLastAutoCommittedCodePoints: Int = 0
+    internal var hwLastAutoCommittedText: String = ""
+    internal var hwInternalCommitInFlight: Boolean = false
 
     internal var hwSymbolContainer: LinearLayout? = null
     internal var hwCanvas: HandwritingCanvasView? = null
@@ -207,6 +209,18 @@ internal class HandwritingController(
         hwReplacementCandidates = emptyList()
         hwSelectedReplacementIndex = -1
         hwLastAutoCommittedCodePoints = 0
+        hwLastAutoCommittedText = ""
+    }
+
+    internal fun notifyExternalSelectionChanged() {
+        if (hwReplacementCandidates.isEmpty() || hwInternalCommitInFlight) return
+        val ic = service.currentInputConnection ?: return
+        val oldText = hwLastAutoCommittedText
+        val matches = oldText.isNotEmpty() && ic.getTextBeforeCursor(oldText.length, 0)?.toString() == oldText
+        if (!matches) {
+            clearReplacementState()
+            service.panelController.syncUi()
+        }
     }
 
     internal fun commitPendingHwBeforeSwitch() {
@@ -439,8 +453,15 @@ internal class HandwritingController(
         val toCommit = hwBestText.ifEmpty { hwCandidates.firstOrNull().orEmpty() }
         if (!isHwContextActive() || toCommit.isEmpty()) return
         hwGeneration.incrementAndGet()
-        service.currentInputConnection?.commitText(toCommit, 1)
+        val ic = service.currentInputConnection ?: return
+        hwInternalCommitInFlight = true
+        try {
+            ic.commitText(toCommit, 1)
+        } finally {
+            hwInternalCommitInFlight = false
+        }
         hwLastAutoCommittedCodePoints = Character.codePointCount(toCommit, 0, toCommit.length)
+        hwLastAutoCommittedText = toCommit
         hwReplacementCandidates = hwCandidates
         hwSelectedReplacementIndex = hwCandidates.indexOf(toCommit).coerceAtLeast(0)
         hwCandidates = emptyList()
@@ -486,13 +507,34 @@ internal class HandwritingController(
             }
             service.panelController.syncUi()
         } else if (hwReplacementCandidates.isNotEmpty()) {
+            if (index == hwSelectedReplacementIndex) {
+                clearReplacementState()
+                service.panelController.syncUi()
+                return
+            }
             val chosen = hwReplacementCandidates.getOrNull(index) ?: return
             val ic = service.currentInputConnection ?: return
-            if (hwLastAutoCommittedCodePoints > 0) {
-                ic.deleteSurroundingTextInCodePoints(hwLastAutoCommittedCodePoints, 0)
+            val oldText = hwLastAutoCommittedText
+            val oldCp = hwLastAutoCommittedCodePoints
+            if (oldCp <= 0 || oldText.isEmpty() || ic.getTextBeforeCursor(oldText.length, 0)?.toString() != oldText) {
+                clearReplacementState()
+                service.panelController.syncUi()
+                return
             }
-            ic.commitText(chosen, 1)
+            hwInternalCommitInFlight = true
+            try {
+                ic.beginBatchEdit()
+                try {
+                    ic.deleteSurroundingTextInCodePoints(oldCp, 0)
+                    ic.commitText(chosen, 1)
+                } finally {
+                    ic.endBatchEdit()
+                }
+            } finally {
+                hwInternalCommitInFlight = false
+            }
             hwLastAutoCommittedCodePoints = Character.codePointCount(chosen, 0, chosen.length)
+            hwLastAutoCommittedText = chosen
             hwSelectedReplacementIndex = index
             service.panelController.syncUi()
         }
@@ -519,15 +561,26 @@ internal class HandwritingController(
     private fun populateHwSidebar() {
         val container = hwSymbolContainer ?: return
         container.removeAllViews()
-        SymbolCatalog.T9_IDLE_SYMBOLS.forEachIndexed { index, sym ->
+        val prefs = service.getSharedPreferences(KeyCustom.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        val symbols = KeyCustom.getT9SidebarSymbols(prefs)
+        symbols.forEachIndexed { index, sym ->
             if (index > 0) {
                 container.addView(service.candidateRenderer.createHorizontalHairline(service.dp(10)))
             }
-            val btn = service.candidateRenderer.createSidebarItem(sym, selected = false) {
-                commitHwActiveIfAny()
-                service.commitSmartSymbol(sym, recordUsage = true)
-                service.panelController.syncUi()
-            }
+            val btn = service.candidateRenderer.createSidebarItem(sym, selected = false) {}
+            service.candidateRenderer.attachSidebarReorderTouch(
+                item = btn,
+                indexInList = index,
+                currentSymbols = symbols,
+                container = container,
+                onTap = {
+                    commitHwActiveIfAny()
+                    service.commitSmartSymbol(sym, recordUsage = true)
+                    service.panelController.syncUi()
+                },
+                onSave = { KeyCustom.saveT9SidebarSymbols(prefs, it) },
+                onRebuild = { populateHwSidebar() },
+            )
             container.addView(btn)
         }
     }

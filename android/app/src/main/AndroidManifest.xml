@@ -22,6 +22,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".CommonPhraseEditActivity"
+            android:exported="false"
+            android:theme="@style/Theme.RustIme.PhraseDialog"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+
         <service
             android:name=".RustImeService"
             android:exported="true"

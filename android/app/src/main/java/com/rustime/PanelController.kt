@@ -57,6 +57,15 @@ internal class PanelController(
     private lateinit var candidateRow: LinearLayout
     private lateinit var divStripExpand: View
     private lateinit var btnStripExpand: ImageButton
+    private lateinit var clipHeaderBar: LinearLayout
+    private lateinit var btnClipHeaderLeft: ImageButton
+    private lateinit var clipTabGroup: LinearLayout
+    private lateinit var clipTabClip: TextView
+    private lateinit var clipTabPhrase: TextView
+    private lateinit var btnClipHeaderSelect: ImageButton
+    private var clipTabTrackDrawable: SlidingPillTrackDrawable? = null
+    private var clipTabThumbAnimator: android.animation.ValueAnimator? = null
+    private var clipTabDragging = false
 
     // Panel containers
     private lateinit var t9Panel: LinearLayout
@@ -81,6 +90,8 @@ internal class PanelController(
     private var optOhLeft: TextView? = null
     private var optOhCenter: TextView? = null
     private var optOhRight: TextView? = null
+    private var btnOhBackView: Button? = null
+    private var oneHandFromSettings = false
 
     // Enter buttons
     private var btnT9Enter: ImageButton? = null
@@ -102,10 +113,8 @@ internal class PanelController(
     private lateinit var btnSym4x4Lock: ImageButton
 
     // Settings & KB Switch views
-    private lateinit var optFlickPinyin: LinearLayout
-    private lateinit var optFlickEnglish: LinearLayout
-    private lateinit var tvOptFlickPinyinTitle: TextView
-    private lateinit var tvOptFlickEnglishTitle: TextView
+    private lateinit var optFlickPinyin: TextView
+    private lateinit var optFlickEnglish: TextView
     private lateinit var optHwSpeedFast: TextView
     private lateinit var optHwSpeedNormal: TextView
     private lateinit var optHwSpeedSlow: TextView
@@ -116,46 +125,25 @@ internal class PanelController(
     private lateinit var optHapticLight: TextView
     private lateinit var optHapticMedium: TextView
     private lateinit var optHapticStrong: TextView
-    private lateinit var optFuzzyOn: TextView
-    private lateinit var optFuzzyOff: TextView
-    private lateinit var optEnSwypeOn: TextView
-    private lateinit var optEnSwypeOff: TextView
-    private lateinit var optZhSwypeOn: TextView
-    private lateinit var optZhSwypeOff: TextView
-    private lateinit var optEmojiCandOn: TextView
-    private lateinit var optEmojiCandOff: TextView
-    private lateinit var optVoiceOn: TextView
-    private lateinit var optVoiceOff: TextView
-    private lateinit var optT9HwOn: TextView
-    private lateinit var optT9HwOff: TextView
+    private class BoolCell(val root: LinearLayout, val label: TextView, val dot: View, val isOn: () -> Boolean)
+    private val boolCells = mutableListOf<BoolCell>()
+    private var asrModelRowView: LinearLayout? = null
     private lateinit var optThemeAuto: TextView
     private lateinit var optThemeDark: TextView
     private lateinit var optThemeLight: TextView
-    private lateinit var optSmartMemOn: TextView
-    private lateinit var optSmartMemOff: TextView
     private lateinit var optAsrBase: TextView
     private lateinit var optAsrSmallSpd: TextView
     private lateinit var optFontSmall: TextView
     private lateinit var optFontMid: TextView
     private lateinit var optFontLarge: TextView
-    private lateinit var optEnAutoCapOn: TextView
-    private lateinit var optEnAutoCapOff: TextView
-    private lateinit var optEnSpellOn: TextView
-    private lateinit var optEnSpellOff: TextView
-    private lateinit var optDoubleSpaceOn: TextView
-    private lateinit var optDoubleSpaceOff: TextView
     private lateinit var settingsGridHome: LinearLayout
     private lateinit var settingsSubScroll: View
     private lateinit var btnSettingsBack: Button
     private lateinit var subAppearance: LinearLayout
     private lateinit var subKeys: LinearLayout
     private lateinit var subPinyin: LinearLayout
-    private lateinit var subEnglish: LinearLayout
-    private lateinit var subCand: LinearLayout
-    private lateinit var subVoice: LinearLayout
     private lateinit var subMemory: LinearLayout
     private var activeSettingsSub: LinearLayout? = null
-    private val domainPackViews = mutableListOf<Pair<String, TextView>>()
     private lateinit var optKbT9: LinearLayout
     private lateinit var optKbEn: LinearLayout
     private lateinit var optKbHw: LinearLayout
@@ -172,6 +160,9 @@ internal class PanelController(
     internal var lastNonHwBasePanel = ActivePanel.T9_CHINESE
     internal var numReturnPanel = ActivePanel.T9_CHINESE
     internal var symReturnPanel = ActivePanel.T9_CHINESE
+    internal var enSymReturnPanel = ActivePanel.EN_QWERTY
+    private var enSymSymbolButtons: List<Button> = emptyList()
+    private var enSymRootView: View? = null
     internal var clipReturnPanel = ActivePanel.T9_CHINESE
     internal var settingsReturnPanel = ActivePanel.T9_CHINESE
     internal var kbSwitchReturnPanel = ActivePanel.T9_CHINESE
@@ -180,6 +171,12 @@ internal class PanelController(
     internal var emojiReturnPanel = ActivePanel.T9_CHINESE
     internal var oneHandEnabled = false
     internal var oneHandAlign = 1 // 0=left, 1=center, 2=right
+    internal var clipTabPhrases = false
+        private set
+    internal var clipSelectionMode = false
+        private set
+    internal val selectedClipTexts = linkedSetOf<String>()
+    private var lastClipLeftDanger: Boolean? = null
     internal var symLocked = false
     internal var activeSymCategory = SymbolCategory.RECENT
     internal var activeEmojiCategory = EmojiCategory.RECENT
@@ -207,6 +204,7 @@ internal class PanelController(
         bindCandExpandPanel(view)
         bindOneHandPanel(view)
         bindEmojiPanel(view)
+        applyKeyGridLayout()
     }
 
     private fun bindTopBar(view: View) {
@@ -215,6 +213,8 @@ internal class PanelController(
         btnBarClipboard = view.findViewById(R.id.btnBarClipboard)
         btnBarSettings = view.findViewById(R.id.btnBarSettings)
         btnBarEmoji = view.findViewById(R.id.btnBarEmoji)
+        btnBarOneHand = view.findViewById(R.id.btnBarOneHand)
+        btnBarHide = view.findViewById(R.id.btnBarHide)
         inlineSuggestionRow = view.findViewById(R.id.inlineSuggestionRow)
         inlineSuggestionContainer = view.findViewById(R.id.inlineSuggestionContainer)
         candidateRow = view.findViewById(R.id.candidateRow)
@@ -253,15 +253,11 @@ internal class PanelController(
         btnBarClipboard.setOnClickListener {
             service.triggerKeyHaptic(it)
             if (activePanel == ActivePanel.CLIPBOARD) {
+                clearClipSelection()
                 activePanel = clipReturnPanel
                 syncUi()
             } else {
-                clipReturnPanel = currentBaseOrUtilityReturn()
-                service.handwritingController.commitPendingHwBeforeSwitch()
-                service.clipboardStore.syncLatestClip()
-                activePanel = ActivePanel.CLIPBOARD
-                service.candidateRenderer.renderClipboardItems()
-                syncUi()
+                openClipboardPanel(phrases = false)
             }
         }
         btnBarSettings.setOnClickListener {
@@ -311,19 +307,36 @@ internal class PanelController(
                 }
             }
         }
-        btnBarHide = view.findViewById(R.id.btnBarHide)
+        clipHeaderBar = view.findViewById(R.id.clipHeaderBar)
+
+        val toolbarAccent = service.themedColor(R.color.app_accent)
+        val toolbarSelected = service.themedColor(R.color.wash_selected)
+        val toolbarPressed = service.themedColor(R.color.wash_pressed)
+        val toolbarNight = android.graphics.Color.luminance(service.themedColor(R.color.kb_bg)) < 0.2f
+        for (btn in listOf(btnBarSettings, btnBarEmoji, btnBarClipboard, btnBarKeyboard, btnBarOneHand, btnBarHide)) {
+            btn.background = ToolbarGlowBackgroundDrawable(
+                service.resources.displayMetrics.density,
+                toolbarAccent,
+                toolbarSelected,
+                toolbarPressed,
+                toolbarNight,
+            )
+        }
+
         btnBarHide.setOnClickListener {
             service.triggerKeyHaptic(it)
             service.requestHideSelf(0)
         }
-        btnBarOneHand = view.findViewById(R.id.btnBarOneHand)
         btnBarOneHand.setOnClickListener {
             service.triggerKeyHaptic(it)
             if (activePanel == ActivePanel.ONE_HAND) {
+                oneHandFromSettings = false
                 activePanel = oneHandReturnPanel
                 syncUi()
             } else {
+                oneHandFromSettings = false
                 oneHandReturnPanel = currentBaseOrUtilityReturn()
+                btnOhBackView?.text = "返回"
                 service.handwritingController.commitPendingHwBeforeSwitch()
                 activePanel = ActivePanel.ONE_HAND
                 renderOneHandState()
@@ -358,6 +371,8 @@ internal class PanelController(
 
     private fun currentBaseOrUtilityReturn(): ActivePanel = when (activePanel) {
         ActivePanel.SYM_4X4 -> symReturnPanel
+        ActivePanel.EN_SYM -> enSymReturnPanel
+        ActivePanel.NUM_PAD -> numReturnPanel
         ActivePanel.CLIPBOARD -> clipReturnPanel
         ActivePanel.SETTINGS -> settingsReturnPanel
         ActivePanel.KB_SWITCH -> kbSwitchReturnPanel
@@ -597,12 +612,37 @@ internal class PanelController(
         )
         view.findViewById<Button>(R.id.btnEnSym).setOnClickListener {
             service.triggerKeyHaptic(it)
-            if (activePanel == ActivePanel.QWERTY_CHINESE) {
-                openSym4x4(ActivePanel.QWERTY_CHINESE)
+            val fromZh26 = activePanel == ActivePanel.QWERTY_CHINESE
+            if (fromZh26) {
+                service.confirmPendingZhSwype()
+                enSwypeOverlay.cancelTrail()
+                if (service.nativeIme.getState().digits.isNotEmpty()) {
+                    service.applyImeState(service.nativeIme.commitTopOrSpace())
+                }
             } else {
-                activePanel = ActivePanel.EN_SYM
-                syncUi()
+                service.clearEnSwypeState()
             }
+            enSymReturnPanel = if (fromZh26) ActivePanel.QWERTY_CHINESE else ActivePanel.EN_QWERTY
+            activePanel = ActivePanel.EN_SYM
+            service.touchGestureRouter.dismissQuickMenu()
+            syncUi()
+        }
+        view.findViewById<Button>(R.id.btnEnNum).setOnClickListener {
+            service.triggerKeyHaptic(it)
+            val fromZh26 = activePanel == ActivePanel.QWERTY_CHINESE
+            if (fromZh26) {
+                service.confirmPendingZhSwype()
+                if (service.nativeIme.getState().digits.isNotEmpty()) {
+                    service.applyImeState(service.nativeIme.commitTopOrSpace())
+                }
+            } else {
+                service.clearEnSwypeState()
+            }
+            enSwypeOverlay.cancelTrail()
+            service.touchGestureRouter.dismissQuickMenu()
+            numReturnPanel = if (fromZh26) ActivePanel.QWERTY_CHINESE else ActivePanel.EN_QWERTY
+            activePanel = ActivePanel.NUM_PAD
+            syncUi()
         }
         btnEnComma = view.findViewById(R.id.btnEnComma)
         btnEnComma.setOnClickListener {
@@ -714,16 +754,20 @@ internal class PanelController(
     }
 
     private fun bindEnSymPanel(view: View) {
+        enSymRootView = view
         val row1 = view.findViewById<LinearLayout>(R.id.enSymRow1)
         val row2 = view.findViewById<LinearLayout>(R.id.enSymRow2)
         val row3 = view.findViewById<LinearLayout>(R.id.enSymRow3)
         val symbolKeys = service.touchGestureRouter.collectTaggedButtons(row1) +
             service.touchGestureRouter.collectTaggedButtons(row2) +
             service.touchGestureRouter.collectTaggedButtons(row3)
+        enSymSymbolButtons = symbolKeys
         for (btn in symbolKeys) {
-            val sym = btn.tag.toString()
             btn.setOnClickListener {
-                service.commitSmartSymbol(sym, recordUsage = true)
+                val raw = btn.tag.toString()
+                val zh = enSymReturnPanel == ActivePanel.QWERTY_CHINESE
+                val out = if (zh) QuickSymbols.enSymDisplay(raw, true) else raw
+                service.commitSmartSymbol(out, recordUsage = true)
             }
         }
 
@@ -736,13 +780,22 @@ internal class PanelController(
             chunkAction = { service.deleteHostChunkBeforeCursor() },
         )
         view.findViewById<Button>(R.id.btnEnSymBack).setOnClickListener {
-            activePanel = ActivePanel.EN_QWERTY
-            baseInputPanel = ActivePanel.EN_QWERTY
-            syncUi()
+            service.triggerKeyHaptic(it)
+            if (enSymReturnPanel == ActivePanel.QWERTY_CHINESE) {
+                baseInputPanel = ActivePanel.QWERTY_CHINESE
+                activePanel = ActivePanel.QWERTY_CHINESE
+                syncUi()
+            } else {
+                switchToEnglish()
+            }
         }
         view.findViewById<Button>(R.id.btnEnSymComma).setOnClickListener {
             service.triggerKeyHaptic(it)
-            service.currentInputConnection?.commitText(",", 1)
+            if (enSymReturnPanel == ActivePanel.QWERTY_CHINESE) {
+                service.commitSmartSymbol("，", recordUsage = false)
+            } else {
+                service.currentInputConnection?.commitText(",", 1)
+            }
         }
         service.touchGestureRouter.attachSpacebarTrackpad(
             view.findViewById(R.id.btnEnSymSpace),
@@ -752,7 +805,11 @@ internal class PanelController(
         }
         view.findViewById<Button>(R.id.btnEnSymPeriod).setOnClickListener {
             service.triggerKeyHaptic(it)
-            service.currentInputConnection?.commitText(".", 1)
+            if (enSymReturnPanel == ActivePanel.QWERTY_CHINESE) {
+                service.commitSmartSymbol("。", recordUsage = false)
+            } else {
+                service.currentInputConnection?.commitText(".", 1)
+            }
         }
         view.findViewById<Button>(R.id.btnEnSymLang).setOnClickListener {
             service.triggerKeyHaptic(it)
@@ -785,100 +842,460 @@ internal class PanelController(
         updateSymLockButton()
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun bindClipboardPanel(view: View) {
-        view.findViewById<Button>(R.id.btnClipBack).setOnClickListener {
-            activePanel = clipReturnPanel
-            syncUi()
+        btnClipHeaderLeft = view.findViewById(R.id.btnClipHeaderLeft)
+        clipTabGroup = view.findViewById(R.id.clipTabGroup)
+        clipTabClip = view.findViewById(R.id.clipTabClip)
+        clipTabPhrase = view.findViewById(R.id.clipTabPhrase)
+        btnClipHeaderSelect = view.findViewById(R.id.btnClipHeaderSelect)
+
+        val trackDrawable = SlidingPillTrackDrawable(
+            trackColor = service.themedColor(R.color.kb_well_bg),
+            thumbColor = service.themedColor(R.color.key_face),
+            trackRadiusPx = service.dp(14).toFloat(),
+            thumbRadiusPx = service.dp(11).toFloat(),
+            insetPx = service.dp(2).toFloat(),
+            leftTabProvider = { clipTabClip },
+            rightTabProvider = { clipTabPhrase },
+        )
+        clipTabTrackDrawable = trackDrawable
+        clipTabGroup.background = trackDrawable
+        clipTabClip.background = null
+        clipTabPhrase.background = null
+        clipTabClip.isClickable = false
+        clipTabClip.isFocusable = false
+        clipTabPhrase.isClickable = false
+        clipTabPhrase.isFocusable = false
+        clipTabGroup.isClickable = true
+        clipTabGroup.isFocusable = true
+
+        btnClipHeaderSelect.background = ToolbarGlowBackgroundDrawable(
+            service.resources.displayMetrics.density,
+            service.themedColor(R.color.app_accent),
+            service.themedColor(R.color.wash_selected),
+            service.themedColor(R.color.wash_pressed),
+            android.graphics.Color.luminance(service.themedColor(R.color.kb_bg)) < 0.2f,
+        )
+
+        btnClipHeaderLeft.setOnClickListener {
+            service.triggerKeyHaptic(it)
+            if (clipSelectionMode && !clipTabPhrases) {
+                service.clipboardStore.deleteUnpinnedByText(selectedClipTexts)
+                clearClipSelection()
+                service.candidateRenderer.renderClipboardItems()
+            } else {
+                clearClipSelection()
+                activePanel = clipReturnPanel
+                syncUi()
+            }
         }
-        view.findViewById<Button>(R.id.btnClipClear).setOnClickListener {
-            service.clipboardStore.clearUnpinned()
+
+        val dragSlop = service.dp(6).toFloat()
+        val flickThreshold = service.dp(14).toFloat()
+        var downX = 0f
+        var startProgress = 0f
+        var previewPhrases = false
+        var dragged = false
+        var crossedMidpoint = false
+
+        clipTabGroup.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    clipTabThumbAnimator?.cancel()
+                    downX = event.x
+                    startProgress = clipTabTrackDrawable?.progress ?: if (clipTabPhrases) 1f else 0f
+                    previewPhrases = clipTabPhrases
+                    dragged = false
+                    crossedMidpoint = false
+                    clipTabDragging = false
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - downX
+                    if (!dragged && kotlin.math.abs(dx) >= dragSlop) {
+                        dragged = true
+                        clipTabDragging = true
+                    }
+                    if (dragged) {
+                        val span = (clipTabPhrase.left - clipTabClip.left)
+                            .toFloat()
+                            .takeIf { it > 1f }
+                            ?: (v.width * 0.5f).coerceAtLeast(1f)
+                        val p = (startProgress + dx / span).coerceIn(0f, 1f)
+                        clipTabTrackDrawable?.progress = p
+                        val nowPhrases = p >= 0.5f
+                        if (nowPhrases != previewPhrases) {
+                            previewPhrases = nowPhrases
+                            crossedMidpoint = true
+                            service.triggerKeyHaptic(v)
+                            applyClipTabTextStyle(nowPhrases)
+                        }
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                    clipTabDragging = false
+                    val splitX = if (clipTabClip.width > 0 && clipTabPhrase.width > 0) {
+                        (clipTabClip.right + clipTabPhrase.left) * 0.5f
+                    } else {
+                        v.width * 0.5f
+                    }
+                    val targetPhrases = if (dragged) {
+                        val dx = event.x - downX
+                        when {
+                            crossedMidpoint -> (clipTabTrackDrawable?.progress ?: 0f) >= 0.5f
+                            kotlin.math.abs(dx) >= flickThreshold -> dx > 0f
+                            else -> clipTabPhrases
+                        }
+                    } else {
+                        event.x >= splitX
+                    }
+                    if (!dragged || targetPhrases != previewPhrases) {
+                        service.triggerKeyHaptic(v)
+                    }
+                    animateClipTabThumb(targetPhrases, animate = true)
+                    if (targetPhrases != clipTabPhrases) {
+                        switchClipTab(phrases = targetPhrases)
+                    } else {
+                        applyClipTabTextStyle(clipTabPhrases)
+                    }
+                    if (!dragged) {
+                        v.performClick()
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                    clipTabDragging = false
+                    applyClipTabTextStyle(clipTabPhrases)
+                    animateClipTabThumb(clipTabPhrases, animate = true)
+                    true
+                }
+                else -> false
+            }
+        }
+        btnClipHeaderSelect.setOnClickListener {
+            service.triggerKeyHaptic(it)
+            if (clipTabPhrases) return@setOnClickListener
+            if (clipSelectionMode) {
+                clearClipSelection()
+            } else {
+                val unpinned = service.clipboardStore.getItems()
+                    .filter { !it.pinned }
+                    .map { it.text }
+                if (unpinned.isEmpty()) return@setOnClickListener
+                selectedClipTexts.clear()
+                selectedClipTexts.addAll(unpinned)
+                clipSelectionMode = true
+            }
             service.candidateRenderer.renderClipboardItems()
+        }
+        syncClipHeaderState()
+    }
+
+    internal fun clearClipSelection() {
+        clipSelectionMode = false
+        selectedClipTexts.clear()
+    }
+
+    private fun switchClipTab(phrases: Boolean) {
+        if (clipTabPhrases == phrases) return
+        clearClipSelection()
+        clipTabPhrases = phrases
+        service.candidateRenderer.renderClipboardItems()
+    }
+
+    internal fun openClipboardPanel(phrases: Boolean) {
+        if (activePanel != ActivePanel.CLIPBOARD) {
+            clipReturnPanel = currentBaseOrUtilityReturn()
+            service.handwritingController.commitPendingHwBeforeSwitch()
+        }
+        service.clipboardStore.syncLatestClip()
+        clipTabPhrases = phrases
+        clearClipSelection()
+        animateClipTabThumb(phrases, animate = false)
+        activePanel = ActivePanel.CLIPBOARD
+        service.candidateRenderer.renderClipboardItems()
+        syncUi()
+        clipboardPanel.animate().cancel()
+        clipboardPanel.alpha = 0.88f
+        clipboardPanel.translationY = service.dp(14).toFloat()
+        clipboardPanel.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(140L)
+            .start()
+    }
+
+    internal fun syncClipHeaderState() {
+        if (!::btnClipHeaderLeft.isInitialized) return
+        val dangerLeft = clipSelectionMode && !clipTabPhrases
+        if (lastClipLeftDanger != dangerLeft) {
+            lastClipLeftDanger = dangerLeft
+            btnClipHeaderLeft.clearColorFilter()
+            if (dangerLeft) {
+                btnClipHeaderLeft.setImageResource(R.drawable.ic_delete)
+                btnClipHeaderLeft.contentDescription = "删除所选"
+                btnClipHeaderLeft.background = android.graphics.drawable.StateListDrawable().apply {
+                    addState(
+                        intArrayOf(android.R.attr.state_pressed),
+                        hostRounded(android.graphics.Color.parseColor("#B8281E"), service.dp(6).toFloat()),
+                    )
+                    addState(
+                        intArrayOf(),
+                        hostRounded(android.graphics.Color.parseColor("#D93025"), service.dp(6).toFloat()),
+                    )
+                }
+            } else {
+                btnClipHeaderLeft.setImageResource(R.drawable.ic_chevron_left)
+                btnClipHeaderLeft.contentDescription = "返回"
+                btnClipHeaderLeft.setBackgroundResource(R.drawable.borderless_item_bg)
+            }
+        }
+        applyClipTabTextStyle(clipTabPhrases)
+        if (!clipTabDragging && clipTabThumbAnimator?.isRunning != true) {
+            clipTabTrackDrawable?.progress = if (clipTabPhrases) 1f else 0f
+        }
+        btnClipHeaderSelect.visibility = if (clipTabPhrases) View.INVISIBLE else View.VISIBLE
+        val selectGlow = clipSelectionMode && !clipTabPhrases
+        btnClipHeaderSelect.isSelected = selectGlow
+        btnClipHeaderSelect.contentDescription = if (selectGlow) "取消全选" else "全选"
+    }
+
+    private fun applyClipTabTextStyle(phrases: Boolean) {
+        for ((tv, active) in listOf(clipTabClip to !phrases, clipTabPhrase to phrases)) {
+            tv.isSelected = active
+            tv.setTextColor(service.themedColor(if (active) R.color.text_primary else R.color.text_secondary))
+            tv.typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         }
     }
 
-    private fun bindSettingsPanel(view: View) {
-        optFlickPinyin = view.findViewById(R.id.optFlickPinyin)
-        optFlickEnglish = view.findViewById(R.id.optFlickEnglish)
-        tvOptFlickPinyinTitle = view.findViewById(R.id.tvOptFlickPinyinTitle)
-        tvOptFlickEnglishTitle = view.findViewById(R.id.tvOptFlickEnglishTitle)
-        optHwSpeedFast = view.findViewById(R.id.optHwSpeedFast)
-        optHwSpeedNormal = view.findViewById(R.id.optHwSpeedNormal)
-        optHwSpeedSlow = view.findViewById(R.id.optHwSpeedSlow)
-        optHeightLow = view.findViewById(R.id.optHeightLow)
-        optHeightMid = view.findViewById(R.id.optHeightMid)
-        optHeightHigh = view.findViewById(R.id.optHeightHigh)
-        optHapticOff = view.findViewById(R.id.optHapticOff)
-        optHapticLight = view.findViewById(R.id.optHapticLight)
-        optHapticMedium = view.findViewById(R.id.optHapticMedium)
-        optHapticStrong = view.findViewById(R.id.optHapticStrong)
-        optFuzzyOn = view.findViewById(R.id.optFuzzyOn)
-        optFuzzyOff = view.findViewById(R.id.optFuzzyOff)
-        optEnSwypeOn = view.findViewById(R.id.optEnSwypeOn)
-        optEnSwypeOff = view.findViewById(R.id.optEnSwypeOff)
-        optZhSwypeOn = view.findViewById(R.id.optZhSwypeOn)
-        optZhSwypeOff = view.findViewById(R.id.optZhSwypeOff)
-        optEmojiCandOn = view.findViewById(R.id.optEmojiCandOn)
-        optEmojiCandOff = view.findViewById(R.id.optEmojiCandOff)
-        optVoiceOn = view.findViewById(R.id.optVoiceOn)
-        optVoiceOff = view.findViewById(R.id.optVoiceOff)
-        optT9HwOn = view.findViewById(R.id.optT9HwOn)
-        optT9HwOff = view.findViewById(R.id.optT9HwOff)
-        optThemeAuto = view.findViewById(R.id.optThemeAuto)
-        optThemeDark = view.findViewById(R.id.optThemeDark)
-        optThemeLight = view.findViewById(R.id.optThemeLight)
-        optSmartMemOn = view.findViewById(R.id.optSmartMemOn)
-        optSmartMemOff = view.findViewById(R.id.optSmartMemOff)
-        optAsrBase = view.findViewById(R.id.optAsrBase)
-        optAsrSmallSpd = view.findViewById(R.id.optAsrSmallSpd)
-        if (!service.isAsrModelBundled(RustImeService.ASR_MODEL_BASE)) {
-            val row = optAsrBase.parent as? android.view.ViewGroup
-            row?.visibility = android.view.View.GONE
-            (row?.parent as? android.view.ViewGroup)?.let { parent ->
-                val idx = parent.indexOfChild(row)
-                if (idx > 0) parent.getChildAt(idx - 1).visibility = android.view.View.GONE
-                if (idx > 1) parent.getChildAt(idx - 2).visibility = android.view.View.GONE
-            }
+    private fun animateClipTabThumb(targetPhrases: Boolean, animate: Boolean) {
+        val drawable = clipTabTrackDrawable ?: return
+        clipTabThumbAnimator?.cancel()
+        val target = if (targetPhrases) 1f else 0f
+        if (!animate || kotlin.math.abs(drawable.progress - target) < 0.001f) {
+            drawable.progress = target
+            return
         }
-        optFontSmall = view.findViewById(R.id.optFontSmall)
-        optFontMid = view.findViewById(R.id.optFontMid)
-        optFontLarge = view.findViewById(R.id.optFontLarge)
-        optEnAutoCapOn = view.findViewById(R.id.optEnAutoCapOn)
-        optEnAutoCapOff = view.findViewById(R.id.optEnAutoCapOff)
-        optEnSpellOn = view.findViewById(R.id.optEnSpellOn)
-        optEnSpellOff = view.findViewById(R.id.optEnSpellOff)
-        optDoubleSpaceOn = view.findViewById(R.id.optDoubleSpaceOn)
-        optDoubleSpaceOff = view.findViewById(R.id.optDoubleSpaceOff)
+        clipTabThumbAnimator = android.animation.ValueAnimator.ofFloat(drawable.progress, target).apply {
+            duration = 130L
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { anim ->
+                drawable.progress = anim.animatedValue as Float
+            }
+            start()
+        }
+    }
+
+    private fun isKeyboardNight(): Boolean =
+        android.graphics.Color.luminance(service.themedColor(R.color.kb_bg)) < 0.2f
+
+    private fun segText(text: String): TextView {
+        val isNight = isKeyboardNight()
+        val faceColor = if (isNight) android.graphics.Color.rgb(60, 60, 64) else service.themedColor(R.color.key_face)
+        val barColor = if (isNight) android.graphics.Color.rgb(214, 72, 48) else android.graphics.Color.rgb(200, 38, 24)
+        return TextView(service.themedContext()).apply {
+            this.text = text
+            gravity = android.view.Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f)
+            setTextColor(service.themedColor(R.color.text_secondary))
+            background = SettingsSegItemDrawable(
+                service.resources.displayMetrics.density,
+                faceColor,
+                service.themedColor(R.color.kb_hairline),
+                service.themedColor(R.color.wash_pressed),
+                barColor,
+            )
+            maxLines = 1
+            isClickable = true
+        }
+    }
+
+    private fun addSegRow(parent: LinearLayout, labelText: String, segs: List<View>): LinearLayout {
+        val isNight = isKeyboardNight()
+        val row = LinearLayout(service.themedContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val label = TextView(service.themedContext()).apply {
+            text = labelText
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f)
+            setTextColor(service.themedColor(R.color.text_secondary))
+            maxLines = 1
+        }
+        row.addView(label, LinearLayout.LayoutParams(service.dp(58), android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+        val trackFill = if (isNight) android.graphics.Color.argb(0x36, 0, 0, 0) else android.graphics.Color.argb(0x0F, 0, 0, 0)
+        val bar = LinearLayout(service.themedContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER
+            background = hostRounded(
+                trackFill,
+                service.dp(6).toFloat(),
+                service.themedColor(R.color.kb_hairline),
+                maxOf(1, service.dp(1)),
+            )
+            setPadding(service.dp(2), service.dp(2), service.dp(2), service.dp(2))
+        }
+        segs.forEachIndexed { idx, seg ->
+            val lp = LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                if (idx > 0) marginStart = service.dp(2)
+            }
+            bar.addView(seg, lp)
+        }
+        row.addView(bar, LinearLayout.LayoutParams(0, service.dp(32), 1f))
+        parent.addView(row, LinearLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            service.dp(36),
+        ).apply { if (parent.childCount > 0) topMargin = service.dp(6) })
+        return row
+    }
+
+    private fun makeBoolCell(labelText: String, isOn: () -> Boolean, toggle: () -> Unit): LinearLayout {
+        val label = TextView(service.themedContext()).apply {
+            text = labelText
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f)
+            setTextColor(service.themedColor(R.color.text_primary))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val dot = View(service.themedContext())
+        val root = LinearLayout(service.themedContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(service.dp(8), 0, service.dp(7), 0)
+            isClickable = true
+        }
+        root.addView(dot, LinearLayout.LayoutParams(service.dp(6), service.dp(6)).apply { marginEnd = service.dp(6) })
+        root.addView(label, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        boolCells.add(BoolCell(root, label, dot, isOn))
+        root.setOnClickListener {
+            service.triggerKeyHaptic(it)
+            toggle()
+            renderSettingsState()
+        }
+        return root
+    }
+
+    private fun addBoolGrid(
+        parent: LinearLayout,
+        cells: List<LinearLayout>,
+        cols: Int = 3,
+        clearPadding: Boolean = true,
+        rowHeightDp: Int = 35,
+        gapDp: Int = 5,
+    ) {
+        if (clearPadding) parent.setPadding(service.dp(10), service.dp(6), service.dp(10), service.dp(6))
+        cells.chunked(cols).forEach { rowItems ->
+            val row = LinearLayout(service.themedContext()).apply { orientation = LinearLayout.HORIZONTAL }
+            rowItems.forEachIndexed { idx, c ->
+                row.addView(c, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                    if (idx > 0) marginStart = service.dp(5)
+                })
+            }
+            if (rowItems.size < cols) {
+                repeat(cols - rowItems.size) {
+                    row.addView(View(service.themedContext()), LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                        marginStart = service.dp(5)
+                    })
+                }
+            }
+            parent.addView(row, LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                service.dp(rowHeightDp),
+            ).apply { if (parent.childCount > 0) topMargin = service.dp(gapDp) })
+        }
+    }
+
+    private fun buildCompactSettingsPages() {
+        boolCells.clear()
+        for (c in listOf(subAppearance, subKeys, subPinyin, subMemory)) {
+            c.removeAllViews()
+            c.gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+
+        subAppearance.setPadding(service.dp(10), service.dp(6), service.dp(10), service.dp(6))
+        optThemeAuto = segText("自动"); optThemeDark = segText("深色"); optThemeLight = segText("浅色")
+        addSegRow(subAppearance, "主题", listOf(optThemeAuto, optThemeDark, optThemeLight))
+        optHeightLow = segText("紧凑"); optHeightMid = segText("标准"); optHeightHigh = segText("加高")
+        addSegRow(subAppearance, "高度", listOf(optHeightLow, optHeightMid, optHeightHigh))
+        optFontSmall = segText("小"); optFontMid = segText("中"); optFontLarge = segText("大")
+        addSegRow(subAppearance, "字号", listOf(optFontSmall, optFontMid, optFontLarge))
+
+        subKeys.setPadding(service.dp(10), service.dp(6), service.dp(10), service.dp(6))
+        optHapticOff = segText("关"); optHapticLight = segText("轻"); optHapticMedium = segText("中"); optHapticStrong = segText("强")
+        addSegRow(subKeys, "振动", listOf(optHapticOff, optHapticLight, optHapticMedium, optHapticStrong))
+        optFlickPinyin = segText("锁拼音"); optFlickEnglish = segText("输英文")
+        addSegRow(subKeys, "上滑", listOf(optFlickPinyin, optFlickEnglish))
+        optHwSpeedFast = segText("快"); optHwSpeedNormal = segText("适中"); optHwSpeedSlow = segText("慢")
+        addSegRow(subKeys, "手写", listOf(optHwSpeedFast, optHwSpeedNormal, optHwSpeedSlow))
+
+        addBoolGrid(subPinyin, listOf(
+            makeBoolCell("模糊音", { service.fuzzyPinyinEnabled }, { service.saveFuzzyPinyin(!service.fuzzyPinyinEnabled) }),
+            makeBoolCell("九键手写", { service.t9SurfaceHwEnabled }, { service.saveT9SurfaceHw(!service.t9SurfaceHwEnabled) }),
+            makeBoolCell("中文滑行", { service.zhSwypeEnabled }, { service.saveZhSwype(!service.zhSwypeEnabled) }),
+            makeBoolCell("自动大写", { service.enAutoCapEnabled }, { service.saveEnAutoCap(!service.enAutoCapEnabled) }),
+            makeBoolCell("拼写纠错", { service.enSpellCorrectEnabled }, { service.saveEnSpellCorrect(!service.enSpellCorrectEnabled) }),
+            makeBoolCell("英文滑行", { service.enSwypeEnabled }, { service.saveEnSwype(!service.enSwypeEnabled) }),
+            makeBoolCell("语音输入", { service.voiceInputEnabled }, { service.saveVoiceInput(!service.voiceInputEnabled) }),
+            makeBoolCell("双击句号", { service.enDoubleSpacePeriodEnabled }, { service.saveEnDoubleSpacePeriod(!service.enDoubleSpacePeriodEnabled) }),
+            makeBoolCell("表情候选", { service.emojiCandidatesEnabled }, { service.saveEmojiCandidates(!service.emojiCandidatesEnabled) }),
+        ), cols = 3, rowHeightDp = 35, gapDp = 5)
+        optAsrBase = segText("高精度"); optAsrSmallSpd = segText("轻量")
+        asrModelRowView = addSegRow(subPinyin, "模型", listOf(optAsrBase, optAsrSmallSpd))
+        if (!service.isAsrModelBundled(RustImeService.ASR_MODEL_BASE)) {
+            asrModelRowView?.visibility = android.view.View.GONE
+        }
+
+        subMemory.setPadding(service.dp(10), service.dp(6), service.dp(10), service.dp(6))
+        val memHeaderRow = LinearLayout(service.themedContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val memCell = makeBoolCell("场景记忆", { service.smartMemoryEnabled }, { service.saveSmartMemory(!service.smartMemoryEnabled) })
+        val packHint = TextView(service.themedContext()).apply {
+            text = "专业词包（低权重补充）"
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
+            setTextColor(service.themedColor(R.color.text_muted))
+            gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+            maxLines = 1
+        }
+        memHeaderRow.addView(memCell, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        memHeaderRow.addView(packHint, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f).apply {
+            marginStart = service.dp(8)
+        })
+        subMemory.addView(memHeaderRow, LinearLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT, service.dp(34),
+        ))
+        val packSpecs = listOf(
+            "it" to "理工", "medical" to "医学", "law" to "法律", "finance" to "财经",
+            "auto" to "汽车", "food" to "饮食", "idiom" to "成语", "place" to "地名",
+        )
+        addBoolGrid(
+            subMemory,
+            packSpecs.map { (id, label) ->
+                makeBoolCell(label, { service.enabledDomainPacks.contains(id) }, { service.toggleDomainPack(id) })
+            },
+            cols = 4,
+            clearPadding = false,
+            rowHeightDp = 34,
+            gapDp = 5,
+        )
+    }
+
+    private fun bindSettingsPanel(view: View) {
         settingsGridHome = view.findViewById(R.id.settingsGridHome)
         settingsSubScroll = view.findViewById(R.id.settingsSubScroll)
         btnSettingsBack = view.findViewById(R.id.btnSettingsBack)
         subAppearance = view.findViewById(R.id.subAppearance)
         subKeys = view.findViewById(R.id.subKeys)
         subPinyin = view.findViewById(R.id.subPinyin)
-        subEnglish = view.findViewById(R.id.subEnglish)
-        subCand = view.findViewById(R.id.subCand)
-        subVoice = view.findViewById(R.id.subVoice)
         subMemory = view.findViewById(R.id.subMemory)
 
-        domainPackViews.clear()
-        val packBindings = listOf(
-            "it" to R.id.optPackIt,
-            "medical" to R.id.optPackMedical,
-            "law" to R.id.optPackLaw,
-            "finance" to R.id.optPackFinance,
-            "auto" to R.id.optPackAuto,
-            "food" to R.id.optPackFood,
-            "idiom" to R.id.optPackIdiom,
-            "place" to R.id.optPackPlace,
-        )
-        for ((packId, viewId) in packBindings) {
-            val tv = view.findViewById<TextView>(viewId)
-            domainPackViews.add(packId to tv)
-            tv.setOnClickListener {
-                service.triggerKeyHaptic(it)
-                service.toggleDomainPack(packId)
-                renderSettingsState()
-            }
-        }
+        buildCompactSettingsPages()
 
         view.findViewById<View>(R.id.tileSetAppearance).setOnClickListener {
             service.triggerKeyHaptic(it); showSettingsSub(subAppearance)
@@ -889,21 +1306,26 @@ internal class PanelController(
         view.findViewById<View>(R.id.tileSetPinyin).setOnClickListener {
             service.triggerKeyHaptic(it); showSettingsSub(subPinyin)
         }
-        view.findViewById<View>(R.id.tileSetEnglish).setOnClickListener {
-            service.triggerKeyHaptic(it); showSettingsSub(subEnglish)
+        view.findViewById<View>(R.id.tileSetMore).setOnClickListener {
+            service.triggerKeyHaptic(it)
+            service.openHostApp()
         }
-        view.findViewById<View>(R.id.tileSetCand).setOnClickListener {
-            service.triggerKeyHaptic(it); showSettingsSub(subCand)
+        view.findViewById<View>(R.id.tileSetClipboard).setOnClickListener {
+            service.triggerKeyHaptic(it)
+            openClipboardPanel(phrases = false)
         }
-        view.findViewById<View>(R.id.tileSetVoice).setOnClickListener {
-            service.triggerKeyHaptic(it); showSettingsSub(subVoice)
+        view.findViewById<View>(R.id.tileSetCommonPhrase).setOnClickListener {
+            service.triggerKeyHaptic(it)
+            openClipboardPanel(phrases = true)
         }
         view.findViewById<View>(R.id.tileSetMemory).setOnClickListener {
             service.triggerKeyHaptic(it); showSettingsSub(subMemory)
         }
         view.findViewById<View>(R.id.tileSetOneHand).setOnClickListener {
             service.triggerKeyHaptic(it)
+            oneHandFromSettings = true
             oneHandReturnPanel = settingsReturnPanel
+            btnOhBackView?.text = "返回设置"
             activePanel = ActivePanel.ONE_HAND
             renderOneHandState()
             syncUi()
@@ -968,68 +1390,6 @@ internal class PanelController(
             service.triggerKeyHaptic(it)
             renderSettingsState()
         }
-        optFuzzyOn.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveFuzzyPinyin(true)
-            renderSettingsState()
-        }
-        optFuzzyOff.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveFuzzyPinyin(false)
-            renderSettingsState()
-        }
-        optEnSwypeOn.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveEnSwype(true)
-            renderSettingsState()
-        }
-        optEnSwypeOff.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveEnSwype(false)
-            renderSettingsState()
-        }
-        optZhSwypeOn.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveZhSwype(true)
-            renderSettingsState()
-        }
-        optZhSwypeOff.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveZhSwype(false)
-            renderSettingsState()
-        }
-        optEmojiCandOn.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveEmojiCandidates(true)
-            renderSettingsState()
-        }
-        optEmojiCandOff.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveEmojiCandidates(false)
-            renderSettingsState()
-        }
-        optVoiceOn.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveVoiceInput(true)
-            updateSpacebarIcons()
-            renderSettingsState()
-        }
-        optVoiceOff.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveVoiceInput(false)
-            updateSpacebarIcons()
-            renderSettingsState()
-        }
-        optT9HwOn.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveT9SurfaceHw(true)
-            renderSettingsState()
-        }
-        optT9HwOff.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveT9SurfaceHw(false)
-            renderSettingsState()
-        }
         optThemeAuto.setOnClickListener {
             service.triggerKeyHaptic(it)
             service.saveThemeMode(0)
@@ -1041,16 +1401,6 @@ internal class PanelController(
         optThemeLight.setOnClickListener {
             service.triggerKeyHaptic(it)
             service.saveThemeMode(2)
-        }
-        optSmartMemOn.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveSmartMemory(true)
-            renderSettingsState()
-        }
-        optSmartMemOff.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveSmartMemory(false)
-            renderSettingsState()
         }
         optAsrBase.setOnClickListener {
             service.triggerKeyHaptic(it)
@@ -1077,36 +1427,6 @@ internal class PanelController(
             service.saveFontSizeLevel(2)
             renderSettingsState()
         }
-        optEnAutoCapOn.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveEnAutoCap(true)
-            renderSettingsState()
-        }
-        optEnAutoCapOff.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveEnAutoCap(false)
-            renderSettingsState()
-        }
-        optEnSpellOn.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveEnSpellCorrect(true)
-            renderSettingsState()
-        }
-        optEnSpellOff.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveEnSpellCorrect(false)
-            renderSettingsState()
-        }
-        optDoubleSpaceOn.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveEnDoubleSpacePeriod(true)
-            renderSettingsState()
-        }
-        optDoubleSpaceOff.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            service.saveEnDoubleSpacePeriod(false)
-            renderSettingsState()
-        }
         btnSettingsBack.setOnClickListener {
             service.triggerKeyHaptic(it)
             if (activeSettingsSub != null) {
@@ -1125,21 +1445,22 @@ internal class PanelController(
         if (!::settingsGridHome.isInitialized) return
         settingsGridHome.visibility = View.VISIBLE
         settingsSubScroll.visibility = View.GONE
-        for (sub in listOf(subAppearance, subKeys, subPinyin, subEnglish, subCand, subVoice, subMemory)) {
+        for (sub in listOf(subAppearance, subKeys, subPinyin, subMemory)) {
             sub.visibility = View.GONE
         }
-        btnSettingsBack.text = "返回"
+        btnSettingsBack.visibility = View.INVISIBLE
     }
 
     private fun showSettingsSub(target: LinearLayout) {
         activeSettingsSub = target
         settingsGridHome.visibility = View.GONE
         settingsSubScroll.visibility = View.VISIBLE
-        for (sub in listOf(subAppearance, subKeys, subPinyin, subEnglish, subCand, subVoice, subMemory)) {
+        for (sub in listOf(subAppearance, subKeys, subPinyin, subMemory)) {
             sub.visibility = if (sub === target) View.VISIBLE else View.GONE
         }
         settingsSubScroll.scrollTo(0, 0)
         btnSettingsBack.text = "返回设置"
+        btnSettingsBack.visibility = View.VISIBLE
     }
 
     private fun bindOneHandPanel(view: View) {
@@ -1147,11 +1468,17 @@ internal class PanelController(
         oneHandLeftWing = view.findViewById(R.id.oneHandLeftWing)
         oneHandRightWing = view.findViewById(R.id.oneHandRightWing)
         oneHandBodySlot = view.findViewById(R.id.oneHandBodySlot)
-        val ohOn = view.findViewById<TextView>(R.id.optOhOn)
-        val ohOff = view.findViewById<TextView>(R.id.optOhOff)
-        val ohLeft = view.findViewById<TextView>(R.id.optOhLeft)
-        val ohCenter = view.findViewById<TextView>(R.id.optOhCenter)
-        val ohRight = view.findViewById<TextView>(R.id.optOhRight)
+        val subOneHand = view.findViewById<LinearLayout>(R.id.subOneHand)
+        subOneHand.removeAllViews()
+        subOneHand.setPadding(service.dp(10), service.dp(6), service.dp(10), service.dp(6))
+        val ohOff = segText("关闭")
+        val ohOn = segText("开启")
+        addSegRow(subOneHand, "单手", listOf(ohOff, ohOn))
+        val ohLeft = segText("靠左")
+        val ohCenter = segText("居中")
+        val ohRight = segText("靠右")
+        addSegRow(subOneHand, "位置", listOf(ohLeft, ohCenter, ohRight))
+
         optOhOn = ohOn
         optOhOff = ohOff
         optOhLeft = ohLeft
@@ -1185,6 +1512,7 @@ internal class PanelController(
         }
         ohCenter.setOnClickListener {
             service.triggerKeyHaptic(it)
+            oneHandEnabled = false
             oneHandAlign = 1
             saveOneHandPrefs()
             renderOneHandState()
@@ -1198,9 +1526,17 @@ internal class PanelController(
             renderOneHandState()
             applyOneHandLayout()
         }
-        view.findViewById<Button>(R.id.btnOhBack).setOnClickListener {
+        val backBtn = view.findViewById<Button>(R.id.btnOhBack)
+        btnOhBackView = backBtn
+        backBtn.setOnClickListener {
             service.triggerKeyHaptic(it)
-            activePanel = oneHandReturnPanel
+            if (oneHandFromSettings) {
+                oneHandFromSettings = false
+                activePanel = ActivePanel.SETTINGS
+                showSettingsHome()
+            } else {
+                activePanel = oneHandReturnPanel
+            }
             syncUi()
         }
         view.findViewById<ImageButton>(R.id.btnOhSwitchLeft).setOnClickListener {
@@ -1279,7 +1615,9 @@ internal class PanelController(
         }
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun bindKbSwitchPanel(view: View) {
+        val kbSwitchGrid = view.findViewById<LinearLayout>(R.id.kbSwitchGrid)
         optKbT9 = view.findViewById(R.id.optKbT9)
         optKbEn = view.findViewById(R.id.optKbEn)
         optKbHw = view.findViewById(R.id.optKbHw)
@@ -1289,30 +1627,90 @@ internal class PanelController(
         tvOptKbHwTitle = view.findViewById(R.id.tvOptKbHwTitle)
         tvOptKbZh26Title = view.findViewById(R.id.tvOptKbZh26Title)
 
-        optKbT9.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            switchToChineseT9()
+        val isNight = isKeyboardNight()
+        val activeFill = if (isNight) {
+            android.graphics.Color.rgb(58, 58, 62)
+        } else {
+            android.graphics.Color.rgb(245, 246, 248)
         }
-        optKbEn.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            switchToEnglish()
+        val barColor = if (isNight) {
+            android.graphics.Color.rgb(214, 72, 48)
+        } else {
+            android.graphics.Color.rgb(200, 38, 24)
         }
-        optKbHw.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            switchToHandwriting()
+        val density = service.resources.displayMetrics.density
+        for (cell in listOf(optKbT9, optKbEn, optKbHw, optKbZh26)) {
+            cell.background = KbSwitchCellDrawable(density, activeFill, barColor)
+            cell.isClickable = false
+            cell.isFocusable = false
         }
-        optKbZh26.setOnClickListener {
-            service.triggerKeyHaptic(it)
-            switchToChinese26()
+
+        val panels = listOf(
+            ActivePanel.T9_CHINESE,
+            ActivePanel.EN_QWERTY,
+            ActivePanel.HANDWRITING,
+            ActivePanel.QWERTY_CHINESE,
+        )
+        fun panelAt(v: View, x: Float, y: Float): ActivePanel? {
+            if (x < 0f || x > v.width || y < 0f || y > v.height) return null
+            val col = if (x < v.width * 0.5f) 0 else 1
+            val row = if (y < v.height * 0.5f) 0 else 1
+            return panels[row * 2 + col]
         }
-        view.findViewById<Button>(R.id.btnKbSwitchBack).setOnClickListener {
-            service.triggerKeyHaptic(it)
-            activePanel = kbSwitchReturnPanel
-            if (kbSwitchReturnPanel != ActivePanel.HANDWRITING) {
-                service.handwritingController.unloadHandwritingModel()
+
+        var previewPanel: ActivePanel? = null
+        kbSwitchGrid.clipToOutline = true
+        kbSwitchGrid.isClickable = true
+        kbSwitchGrid.isFocusable = true
+        kbSwitchGrid.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    val target = panelAt(v, event.x, event.y)
+                    previewPanel = target
+                    if (target != null) {
+                        service.triggerKeyHaptic(v)
+                        renderKbSwitchState(target)
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val target = panelAt(v, event.x, event.y)
+                    if (target != previewPanel) {
+                        previewPanel = target
+                        if (target != null) {
+                            service.triggerKeyHaptic(v)
+                            renderKbSwitchState(target)
+                        } else {
+                            renderKbSwitchState(baseInputPanel)
+                        }
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                    val target = panelAt(v, event.x, event.y) ?: previewPanel
+                    previewPanel = null
+                    when (target) {
+                        ActivePanel.T9_CHINESE -> switchToChineseT9()
+                        ActivePanel.EN_QWERTY -> switchToEnglish()
+                        ActivePanel.HANDWRITING -> switchToHandwriting()
+                        ActivePanel.QWERTY_CHINESE -> switchToChinese26()
+                        else -> renderKbSwitchState(baseInputPanel)
+                    }
+                    v.performClick()
+                    true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                    previewPanel = null
+                    renderKbSwitchState(baseInputPanel)
+                    true
+                }
+                else -> false
             }
-            syncUi()
         }
+        view.findViewById<Button>(R.id.btnKbSwitchBack).visibility = View.INVISIBLE
         renderKbSwitchState()
     }
 
@@ -1370,12 +1768,10 @@ internal class PanelController(
 
     internal fun renderSettingsState() {
         val isPinyin = service.t9FlickMode == T9FlickMode.PINYIN_LETTER
-        optFlickPinyin.isSelected = isPinyin
-        optFlickEnglish.isSelected = !isPinyin
         styleOptionRow(
             listOf(
-                tvOptFlickPinyinTitle to isPinyin,
-                tvOptFlickEnglishTitle to !isPinyin,
+                optFlickPinyin to isPinyin,
+                optFlickEnglish to !isPinyin,
                 optHwSpeedFast to (service.hwTimeoutMs == 500L),
                 optHwSpeedNormal to (service.hwTimeoutMs == 650L),
                 optHwSpeedSlow to (service.hwTimeoutMs == 900L),
@@ -1386,36 +1782,41 @@ internal class PanelController(
                 optHapticLight to (service.hapticLevel == 1),
                 optHapticMedium to (service.hapticLevel == 2),
                 optHapticStrong to (service.hapticLevel == 3),
-                optFuzzyOn to service.fuzzyPinyinEnabled,
-                optFuzzyOff to !service.fuzzyPinyinEnabled,
-                optEnSwypeOn to service.enSwypeEnabled,
-                optEnSwypeOff to !service.enSwypeEnabled,
-                optZhSwypeOn to service.zhSwypeEnabled,
-                optZhSwypeOff to !service.zhSwypeEnabled,
-                optEmojiCandOn to service.emojiCandidatesEnabled,
-                optEmojiCandOff to !service.emojiCandidatesEnabled,
-                optVoiceOn to service.voiceInputEnabled,
-                optVoiceOff to !service.voiceInputEnabled,
-                optT9HwOn to service.t9SurfaceHwEnabled,
-                optT9HwOff to !service.t9SurfaceHwEnabled,
                 optThemeAuto to (service.themeMode == 0),
                 optThemeDark to (service.themeMode == 1),
                 optThemeLight to (service.themeMode == 2),
-                optSmartMemOn to service.smartMemoryEnabled,
-                optSmartMemOff to !service.smartMemoryEnabled,
                 optAsrBase to (service.asrModelTier == RustImeService.ASR_MODEL_BASE),
                 optAsrSmallSpd to (service.asrModelTier == RustImeService.ASR_MODEL_SMALL_SPD),
                 optFontSmall to (service.fontSizeLevel == 0),
                 optFontMid to (service.fontSizeLevel == 1),
                 optFontLarge to (service.fontSizeLevel == 2),
-                optEnAutoCapOn to service.enAutoCapEnabled,
-                optEnAutoCapOff to !service.enAutoCapEnabled,
-                optEnSpellOn to service.enSpellCorrectEnabled,
-                optEnSpellOff to !service.enSpellCorrectEnabled,
-                optDoubleSpaceOn to service.enDoubleSpacePeriodEnabled,
-                optDoubleSpaceOff to !service.enDoubleSpacePeriodEnabled,
-            ) + domainPackViews.map { (id, tv) -> tv to service.enabledDomainPacks.contains(id) },
+            ),
         )
+        val isNight = isKeyboardNight()
+        val dotOnCol = if (isNight) android.graphics.Color.rgb(214, 72, 48) else android.graphics.Color.rgb(200, 38, 24)
+        val dotOffCol = if (isNight) android.graphics.Color.argb(0x40, 255, 255, 255) else android.graphics.Color.argb(0x30, 0, 0, 0)
+        val hairlineCol = service.themedColor(R.color.kb_hairline)
+        for (cell in boolCells) {
+            val on = cell.isOn()
+            val dotBg = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(if (on) dotOnCol else dotOffCol)
+            }
+            cell.dot.background = dotBg
+            cell.label.setTextColor(service.themedColor(if (on) R.color.text_primary else R.color.text_secondary))
+            cell.label.typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            val cellFill = if (isNight) {
+                if (on) android.graphics.Color.rgb(58, 58, 62) else android.graphics.Color.argb(0x32, 0, 0, 0)
+            } else {
+                if (on) android.graphics.Color.rgb(245, 246, 248) else android.graphics.Color.argb(0x6E, 255, 255, 255)
+            }
+            cell.root.background = hostRounded(
+                cellFill,
+                service.dp(6).toFloat(),
+                hairlineCol,
+                maxOf(1, service.dp(1)),
+            )
+        }
         updateSpacebarIcons()
     }
 
@@ -1442,12 +1843,12 @@ internal class PanelController(
         }
     }
 
-    private fun renderKbSwitchState() {
+    private fun renderKbSwitchState(highlightedPanel: ActivePanel = baseInputPanel) {
         val rows = listOf(
-            Triple(optKbT9, tvOptKbT9Title, baseInputPanel == ActivePanel.T9_CHINESE),
-            Triple(optKbEn, tvOptKbEnTitle, baseInputPanel == ActivePanel.EN_QWERTY),
-            Triple(optKbHw, tvOptKbHwTitle, baseInputPanel == ActivePanel.HANDWRITING),
-            Triple(optKbZh26, tvOptKbZh26Title, baseInputPanel == ActivePanel.QWERTY_CHINESE),
+            Triple(optKbT9, tvOptKbT9Title, highlightedPanel == ActivePanel.T9_CHINESE),
+            Triple(optKbEn, tvOptKbEnTitle, highlightedPanel == ActivePanel.EN_QWERTY),
+            Triple(optKbHw, tvOptKbHwTitle, highlightedPanel == ActivePanel.HANDWRITING),
+            Triple(optKbZh26, tvOptKbZh26Title, highlightedPanel == ActivePanel.QWERTY_CHINESE),
         )
         for ((row, title, active) in rows) {
             row.isSelected = active
@@ -1553,12 +1954,31 @@ internal class PanelController(
         )
     }
 
+    private fun updateEnSymPanelLabels() {
+        val zh = enSymReturnPanel == ActivePanel.QWERTY_CHINESE
+        for (btn in enSymSymbolButtons) {
+            btn.text = QuickSymbols.enSymDisplay(btn.tag.toString(), zh)
+        }
+        btnEnSymLangTextUpdate(zh)
+    }
+
+    private fun btnEnSymLangTextUpdate(zh: Boolean) {
+        val v = enSymRootView ?: return
+        v.findViewById<Button>(R.id.btnEnSymComma)?.text = if (zh) "，" else ","
+        v.findViewById<Button>(R.id.btnEnSymPeriod)?.text = if (zh) "。" else "."
+    }
+
     internal fun updateEnglishKeyLabels() {
         val isZh26 = activePanel == ActivePanel.QWERTY_CHINESE
         val upper = !isZh26 && shiftState != ShiftState.LOWER
+        val hintColor = service.themedColor(R.color.text_muted)
+        val mainColor = service.themedColor(R.color.text_primary)
         for (btn in enLetterButtons) {
             val base = btn.tag as String
-            btn.text = if (upper) base.uppercase() else base.lowercase()
+            val main = if (upper) base.uppercase() else base.lowercase()
+            btn.maxLines = 2
+            btn.setLineSpacing(0f, 0.84f)
+            btn.text = QuickSymbols.keyCapLabel(main, QuickSymbols.hintFor(base.first()), hintColor, mainColor)
         }
         btnEnShift.setImageResource(
             when {
@@ -1582,32 +2002,20 @@ internal class PanelController(
         }
     }
 
-    internal fun currentKeyboardHeightDp(): Int {
-        val isLandscape = service.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        return if (isLandscape) {
-            142 // Landscape always forces Low height; portrait restores saved kbHeightLevel
-        } else {
-            when (service.kbHeightLevel) {
-                0 -> 176
-                2 -> 216
-                else -> 194
-            }
-        }
-    }
+    internal fun currentKeyboardHeightPx(): Int =
+        keyboardPanelHeightPx(service.resources, service.kbHeightLevel)
 
     /** Height in px so that exactly 4 sidebar items (+3 hairlines) always fit the left well. */
     internal fun sidebarItemHeightPx(): Int {
-        val panelDp = currentKeyboardHeightDp().toFloat()
+        val panelPx = currentKeyboardHeightPx()
         // Panel: paddingTop 4dp, top row = 3/4 of the rest, well margin 2.5dp*2 = 5dp.
-        val wellDp = (panelDp - 4f) * 0.75f - 5f
-        val itemDp = ((wellDp - 3f) / 4f).coerceAtLeast(20f)
-        return service.dp(1).let { (itemDp * it).toInt() }
+        val wellPx = (panelPx - service.dp(4)) * 0.75f - service.dp(5)
+        return ((wellPx - service.dp(3)) / 4f).toInt().coerceAtLeast(service.dp(20))
     }
 
     internal fun applyKeyboardHeight() {
         if (!service.hasRootView()) return
-        val heightDp = currentKeyboardHeightDp()
-        val px = service.dp(heightDp)
+        val px = currentKeyboardHeightPx()
         val panels = listOf(
             t9Panel,
             numPanel,
@@ -1629,6 +2037,73 @@ internal class PanelController(
                 panel.layoutParams = lp
             }
         }
+        applyKeyGridLayout()
+    }
+
+    private var lastNumPanelVisible = false
+
+    internal fun applyKeyGridLayout() {
+        if (!::t9Panel.isInitialized || !::numPanel.isInitialized) return
+        val prefs = service.getSharedPreferences(KeyCustom.PREFS_NAME, Context.MODE_PRIVATE)
+
+        fun wOf(key: String) = KeyCustom.getGridInt(prefs, key)
+        fun setW(v: View?, weight: Int) {
+            v ?: return
+            val lp = v.layoutParams as? LinearLayout.LayoutParams ?: return
+            if (lp.width != 0 || lp.weight != weight.toFloat()) {
+                lp.width = 0
+                lp.weight = weight.toFloat()
+                v.layoutParams = lp
+            }
+        }
+        fun setHWeight(v: View?, weight: Int) {
+            v ?: return
+            val lp = v.layoutParams as? LinearLayout.LayoutParams ?: return
+            if (lp.height != 0 || lp.weight != weight.toFloat()) {
+                lp.height = 0
+                lp.weight = weight.toFloat()
+                v.layoutParams = lp
+            }
+        }
+        fun setDpWidth(v: View?, units: Int) {
+            v ?: return
+            val target = service.dp(units * KeyCustom.WIDTH_UNIT_DP)
+            val lp = v.layoutParams ?: return
+            if (lp.width != target) {
+                lp.width = target
+                v.layoutParams = lp
+            }
+        }
+
+        val t9Top = wOf("t9_top_h")
+        setHWeight(t9Panel.getChildAt(0), t9Top)
+        setHWeight(t9Panel.getChildAt(1), KeyCustom.TOP_ROW_TOTAL - t9Top)
+        setDpWidth(t9Panel.findViewById<View>(R.id.syllableContainer)?.parent as? View, wOf("t9_sb_w"))
+        setDpWidth(t9Panel.findViewById<View>(R.id.btnT9Clear)?.parent as? View, wOf("t9_rc_w"))
+        setHWeight(t9Panel.findViewById<View>(R.id.btnT9Backspace), wOf("t9_bs_h"))
+        setHWeight(t9Panel.findViewById<View>(R.id.btnT9Clear), KeyCustom.T9_RIGHT_H_TOTAL - wOf("t9_bs_h"))
+        setDpWidth(t9Panel.findViewById<View>(R.id.btnT9Sym), wOf("t9_bot_sym_w"))
+        val tlf = wOf("t9_lf_w")
+        val trf = wOf("t9_rf_w")
+        setW(t9Panel.findViewById<View>(R.id.btnT9Num), tlf)
+        setW(t9Panel.findViewById<View>(R.id.btnT9Space), KeyCustom.T9_BOTTOM_TOTAL - tlf - trf)
+        setW(t9Panel.findViewById<View>(R.id.btnT9Lang), trf)
+        setDpWidth(t9Panel.findViewById<View>(R.id.btnT9Enter)?.parent as? View, wOf("t9_bot_enter_w"))
+
+        val nTop = wOf("num_top_h")
+        setHWeight(numPanel.getChildAt(0), nTop)
+        setHWeight(numPanel.getChildAt(1), KeyCustom.TOP_ROW_TOTAL - nTop)
+        setDpWidth(numPanel.findViewById<View>(R.id.mathSymbolContainer)?.parent as? View, wOf("num_sb_w"))
+        setDpWidth(numPanel.findViewById<View>(R.id.btnNumBackspace)?.parent as? View, wOf("num_rc_w"))
+        setHWeight(numPanel.findViewById<View>(R.id.btnNumBackspace), wOf("num_bs_h"))
+        setHWeight(numPanel.findViewById<View>(R.id.btnNumDot), KeyCustom.T9_RIGHT_H_TOTAL - wOf("num_bs_h"))
+        setDpWidth(numPanel.findViewById<View>(R.id.btnNumSym), wOf("num_bot_sym_w"))
+        val nlf = wOf("num_lf_w")
+        val nrf = wOf("num_rf_w")
+        setW(numPanel.findViewById<View>(R.id.btnNumBack), nlf)
+        setW(numPanel.findViewById<View>(R.id.btnNumZero), KeyCustom.T9_BOTTOM_TOTAL - nlf - nrf)
+        setW(numPanel.findViewById<View>(R.id.btnNumSpace), nrf)
+        setDpWidth(numPanel.findViewById<View>(R.id.btnNumEnter)?.parent as? View, wOf("num_bot_enter_w"))
     }
 
     internal fun updateEnterActionIcons(info: EditorInfo?) {
@@ -1664,6 +2139,7 @@ internal class PanelController(
             activePanel == ActivePanel.ONE_HAND ||
             activePanel == ActivePanel.EMOJI
         ) {
+            if (activePanel == ActivePanel.CLIPBOARD) clearClipSelection()
             activePanel = baseInputPanel
         }
         if (isNumericInputType(info)) {
@@ -1725,7 +2201,8 @@ internal class PanelController(
             imeState.associations.isNotEmpty()
         val hasEnCandidates = effectivePanel == ActivePanel.EN_QWERTY && service.enCandidates.isNotEmpty()
         val showCandidateRow = isComposingT9 || hasAssociations || hasHwCandidates || hasZhSwypeCandidates || hasEnCandidates
-        val showInlineRow = !showCandidateRow &&
+        val inClipboard = activePanel == ActivePanel.CLIPBOARD
+        val showInlineRow = !inClipboard && !showCandidateRow &&
             service.hasInlineSuggestions &&
             activePanel != ActivePanel.SETTINGS &&
             activePanel != ActivePanel.KB_SWITCH &&
@@ -1756,6 +2233,11 @@ internal class PanelController(
 
         t9Panel.visibility = if (activePanel == ActivePanel.T9_CHINESE) View.VISIBLE else View.GONE
         numPanel.visibility = if (activePanel == ActivePanel.NUM_PAD) View.VISIBLE else View.GONE
+        val numVisibleNow = activePanel == ActivePanel.NUM_PAD
+        if (numVisibleNow && !lastNumPanelVisible) {
+            service.candidateRenderer.populateMathSidebar()
+        }
+        lastNumPanelVisible = numVisibleNow
         enPanel.visibility = if (activePanel == ActivePanel.EN_QWERTY || activePanel == ActivePanel.QWERTY_CHINESE) {
             View.VISIBLE
         } else {
@@ -1769,8 +2251,17 @@ internal class PanelController(
         }
         updateSpacebarIcons()
         enSymPanel.visibility = if (activePanel == ActivePanel.EN_SYM) View.VISIBLE else View.GONE
+        if (activePanel == ActivePanel.EN_SYM) updateEnSymPanelLabels()
+        if (activePanel != ActivePanel.EN_QWERTY && activePanel != ActivePanel.QWERTY_CHINESE) {
+            service.touchGestureRouter.dismissQuickMenu()
+        }
         sym4x4Panel.visibility = if (activePanel == ActivePanel.SYM_4X4) View.VISIBLE else View.GONE
-        clipboardPanel.visibility = if (activePanel == ActivePanel.CLIPBOARD) View.VISIBLE else View.GONE
+        clipboardPanel.visibility = if (inClipboard) View.VISIBLE else View.GONE
+        if (!inClipboard && (clipboardPanel.translationY != 0f || clipboardPanel.alpha != 1f)) {
+            clipboardPanel.animate().cancel()
+            clipboardPanel.translationY = 0f
+            clipboardPanel.alpha = 1f
+        }
         settingsPanel.visibility = if (activePanel == ActivePanel.SETTINGS) View.VISIBLE else View.GONE
         kbSwitchPanel.visibility = if (activePanel == ActivePanel.KB_SWITCH) View.VISIBLE else View.GONE
         hwPanel.visibility = if (activePanel == ActivePanel.HANDWRITING) View.VISIBLE else View.GONE
@@ -1779,12 +2270,13 @@ internal class PanelController(
         emojiPanel.visibility = if (activePanel == ActivePanel.EMOJI) View.VISIBLE else View.GONE
         applyOneHandLayout()
 
-        idleToolbar.visibility = if (showCandidateRow || showInlineRow || showQuickPasteRow) View.GONE else View.VISIBLE
-        quickPasteRow.visibility = if (showQuickPasteRow) View.VISIBLE else View.GONE
+        idleToolbar.visibility = if (!inClipboard && !showCandidateRow && !showInlineRow && !showQuickPasteRow) View.VISIBLE else View.GONE
+        quickPasteRow.visibility = if (!inClipboard && showQuickPasteRow) View.VISIBLE else View.GONE
         inlineSuggestionRow.visibility = if (showInlineRow) View.VISIBLE else View.GONE
-        candidateRow.visibility = if (showCandidateRow) View.VISIBLE else View.GONE
-        divStripExpand.visibility = if (showCandidateRow) View.VISIBLE else View.GONE
-        btnStripExpand.visibility = if (showCandidateRow) View.VISIBLE else View.GONE
+        candidateRow.visibility = if (!inClipboard && showCandidateRow) View.VISIBLE else View.GONE
+        divStripExpand.visibility = if (!inClipboard && showCandidateRow) View.VISIBLE else View.GONE
+        btnStripExpand.visibility = if (!inClipboard && showCandidateRow) View.VISIBLE else View.GONE
+        clipHeaderBar.visibility = if (inClipboard) View.VISIBLE else View.GONE
         val expandIconRes = if (activePanel == ActivePanel.CAND_EXPAND) {
             R.drawable.ic_expand_less
         } else {
@@ -1819,6 +2311,34 @@ internal class PanelController(
                 service.candidateRenderer.renderExpandedCandidates(imeState)
             }
             else -> Unit
+        }
+    }
+
+    companion object {
+        private const val PITCH_MM_COMPACT = 8.58f
+        private const val PITCH_MM_STANDARD = 9.48f
+        private const val PITCH_MM_HIGH = 11.06f
+
+        internal fun keyboardPanelHeightPx(res: android.content.res.Resources, level: Int): Int {
+            val dm = res.displayMetrics
+            if (res.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 142f, dm).toInt()
+            }
+            val ydpi = if (dm.ydpi > 0f) dm.ydpi else dm.density * 160f
+            val pitchMm = when (level.coerceIn(0, 2)) {
+                0 -> PITCH_MM_COMPACT
+                2 -> PITCH_MM_HIGH
+                else -> PITCH_MM_STANDARD
+            }
+            val pitchPx = pitchMm * (ydpi / 25.4f)
+            val padTopPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 4f, dm)
+            return Math.round(pitchPx * 4f + padTopPx).coerceAtLeast(1)
+        }
+
+        internal fun keyboardPanelUnits360(res: android.content.res.Resources, level: Int): Int {
+            val px = keyboardPanelHeightPx(res, level)
+            val widthPx = res.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
+            return Math.round(px * 360f / widthPx).coerceAtLeast(1)
         }
     }
 }

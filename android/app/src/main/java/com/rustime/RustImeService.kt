@@ -54,6 +54,7 @@ class RustImeService : InputMethodService() {
     private var rootView: View? = null
     private lateinit var keyboardRoot: FrameLayout
     private lateinit var keyboardContent: LinearLayout
+    private lateinit var keyboardBottomBar: View
     private lateinit var flickOverlay: FrameLayout
 
     private var lastShortcutsMtime = -1L
@@ -101,6 +102,7 @@ class RustImeService : InputMethodService() {
         nativeIme = NativeIme(applicationContext)
         loadUserMemory()
         loadSettings()
+        getSharedPreferences("rust_ime_settings", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(themePrefsListener)
         panelController.baseInputPanel = panelController.preferredChinesePanel
         panelController.activePanel = panelController.preferredChinesePanel
         panelController.lastNonHwBasePanel = panelController.preferredChinesePanel
@@ -169,6 +171,7 @@ class RustImeService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        getSharedPreferences("rust_ime_settings", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(themePrefsListener)
         repeatHandler.removeCallbacksAndMessages(null)
         clipboardStore.stopListening()
         saveUserMemory()
@@ -204,6 +207,13 @@ class RustImeService : InputMethodService() {
         rootView = view
         keyboardRoot = view.findViewById(R.id.keyboardRoot)
         keyboardContent = view.findViewById(R.id.keyboardContent)
+        keyboardBottomBar = view.findViewById(R.id.keyboardBottomBar)
+        view.findViewById<View>(R.id.btnBottomKbSwitch)?.setOnClickListener {
+            view.findViewById<View>(R.id.btnBarKeyboard)?.performClick()
+        }
+        view.findViewById<View>(R.id.btnBottomHide)?.setOnClickListener {
+            view.findViewById<View>(R.id.btnBarHide)?.performClick()
+        }
         flickOverlay = view.findViewById(R.id.flickOverlay)
 
         ViewCompat.setOnApplyWindowInsetsListener(keyboardRoot) { _, insets ->
@@ -238,6 +248,7 @@ class RustImeService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        refreshSettingsFromPrefs()
         updateFullscreenMode()
         handwritingController.cancelIdleUnload()
         voiceController.cancelIdleUnload()
@@ -287,6 +298,9 @@ class RustImeService : InputMethodService() {
             candidatesStart,
             candidatesEnd,
         )
+        if (oldSelStart != newSelStart || oldSelEnd != newSelEnd) {
+            handwritingController.notifyExternalSelectionChanged()
+        }
         if (panelController.activePanel == ActivePanel.EN_QWERTY && abs(newSelStart - oldSelStart) > 1) {
             clearEnSwypeState()
             syncEnglishPrefixFromCursor()
@@ -431,10 +445,19 @@ class RustImeService : InputMethodService() {
             WindowInsetsCompat.Type.mandatorySystemGestures(),
         )?.bottom ?: 0
         val sysBottom = maxOf(navBottom, gestureBottom)
+        val sysBottomDp = sysBottom / resources.displayMetrics.density
+        if (::keyboardBottomBar.isInitialized) {
+            val showBottomBar = !isLandscape && sysBottomDp < 34f
+            val targetVis = if (showBottomBar) View.VISIBLE else View.GONE
+            if (keyboardBottomBar.visibility != targetVis) {
+                keyboardBottomBar.visibility = targetVis
+                keyboardContent.requestLayout()
+            }
+        }
         val padBottom = if (isLandscape) {
             maxOf(sysBottom + dp(4), dp(8))
         } else {
-            maxOf(sysBottom + dp(10), dp(44))
+            sysBottom
         }
         val padLeft = if (isLandscape) (navAndCutout?.left ?: 0) else 0
         val padRight = if (isLandscape) (navAndCutout?.right ?: 0) else 0
@@ -482,6 +505,62 @@ class RustImeService : InputMethodService() {
             win.isNavigationBarContrastEnforced = false
         }
         WindowInsetsControllerCompat(win, win.decorView).isAppearanceLightNavigationBars = !appliedNightMode
+    }
+
+    @Volatile
+    private var isSyncingLivePrefs = false
+
+    private val themePrefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key != null) {
+            repeatHandler.post {
+                if (!isSyncingLivePrefs) {
+                    isSyncingLivePrefs = true
+                    try {
+                        refreshSettingsFromPrefs()
+                        if (rootView != null) {
+                            if (key == KeyCustom.KEY_NUM_SIDEBAR_SYMBOLS) {
+                                candidateRenderer.populateMathSidebar()
+                            } else if (key == KeyCustom.KEY_T9_SIDEBAR_SYMBOLS) {
+                                candidateRenderer.refreshT9IdleSidebarIfIdle()
+                            }
+                            panelController.applyKeyboardHeight()
+                            panelController.applyFontScale()
+                            if (resolveIsNight(resources.configuration) != appliedNightMode) {
+                                setInputView(onCreateInputView())
+                            } else {
+                                panelController.syncUi()
+                            }
+                        }
+                    } finally {
+                        isSyncingLivePrefs = false
+                    }
+                }
+            }
+        }
+    }
+
+    private fun refreshSettingsFromPrefs() {
+        if (!::nativeIme.isInitialized) return
+        val oldFuzzy = fuzzyPinyinEnabled
+        val oldEmoji = emojiCandidatesEnabled
+        val oldSmart = smartMemoryEnabled
+        val oldPacks = enabledDomainPacks.toSet()
+        val oldPrefPanel = panelController.preferredChinesePanel
+        loadSettings()
+        if (oldFuzzy != fuzzyPinyinEnabled) nativeIme.setFuzzyPinyin(fuzzyPinyinEnabled)
+        if (oldEmoji != emojiCandidatesEnabled) nativeIme.setEmojiCandidates(emojiCandidatesEnabled)
+        if (oldSmart != smartMemoryEnabled) nativeIme.setSmartMemory(smartMemoryEnabled)
+        if (oldPacks != enabledDomainPacks.toSet()) {
+            handwritingController.executeSerial {
+                for (id in enabledDomainPacks - oldPacks) loadDomainPackIntoNative(id)
+                for (id in oldPacks - enabledDomainPacks) nativeIme.setDomainDict(id, "")
+            }
+        }
+        if (oldPrefPanel != panelController.preferredChinesePanel &&
+            panelController.isChinesePinyinPanel(panelController.baseInputPanel)
+        ) {
+            panelController.switchToPreferredChinese()
+        }
     }
 
     private fun loadSettings() {
@@ -789,6 +868,29 @@ class RustImeService : InputMethodService() {
     internal fun hasRecordAudioPermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
+
+    internal fun openHostApp() {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        try {
+            requestHideSelf(0)
+            startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+
+    internal fun openCommonPhraseEditor(key: String) {
+        val intent = Intent(this, CommonPhraseEditActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(CommonPhraseEditActivity.EXTRA_PHRASE_KEY, key)
+            putExtra(CommonPhraseEditActivity.EXTRA_THEME_MODE, themeMode)
+        }
+        try {
+            startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
 
     internal fun requestAudioPermissionFromActivity() {
         val intent = Intent(this, MainActivity::class.java).apply {
