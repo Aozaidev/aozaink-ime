@@ -23,8 +23,8 @@ android {
         applicationId = "com.rustime"
         minSdk = 26
         targetSdk = 36
-        versionCode = 111
-        versionName = "0.6.0"
+        versionCode = 117
+        versionName = "0.6.6"
     }
 
     signingConfigs {
@@ -93,6 +93,7 @@ val modelAssetNames = listOf(
     "asr/small_spd/config.bin",
     "asr/small_spd/model.safetensors",
     "asr/vocab.json",
+    "t9_spatial/t9_spatial_v3_fp16.safetensors",
 )
 
 tasks.register<Exec>("generateEncryptedReleaseAssets") {
@@ -122,6 +123,7 @@ tasks.matching { it.name.matches(Regex("merge.+Assets")) }.configureEach {
                 File(mergedAssets, "swype"),
                 File(mergedAssets, "mixsingle4"),
                 File(mergedAssets, "asr"),
+                File(mergedAssets, "t9_spatial"),
             )
         }
         targets.forEach { if (it.exists()) it.deleteRecursively() }

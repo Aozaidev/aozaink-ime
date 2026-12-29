@@ -1925,9 +1925,30 @@ impl ImeDict {
             // Quality Viterbi sentences.
             let mut viterbi_hits: Vec<Candidate> = Vec::new();
             if clean_digits.len() >= 4 && clean_digits.len() <= 64 {
-                for (vc, raw_sc) in self.viterbi_sentences(digits, &clean_digits, &required_boundaries, &effective_locked, &clean_pins, prev_ctx) {
-                    let syls = py_syllable_count(&vc.pinyin).max(1) as f64;
-                    if !constrained && raw_sc / syls < -2.35 { continue; }
+                let raw_viterbi = self.viterbi_sentences(
+                    digits,
+                    &clean_digits,
+                    &required_boundaries,
+                    &effective_locked,
+                    &clean_pins,
+                    prev_ctx,
+                );
+                let best_raw = raw_viterbi.first().map(|(_, sc)| *sc).unwrap_or(-99.0);
+                let is_long_sentence = clean_digits.len() >= 8 && exact_pool.is_empty();
+                let digit_len_f = clean_digits.len().max(1) as f64;
+                for (vc, raw_sc) in raw_viterbi {
+                    if !constrained {
+                        if is_long_sentence {
+                            // Never discard top Viterbi sentence on long inputs; only drop far outliers.
+                            if raw_sc < best_raw - 4.0 {
+                                continue;
+                            }
+                        } else if raw_sc / digit_len_f < -1.05 {
+                            // Short-input quality floor normalized by digit length (never syllable count),
+                            // so splitting one syllable (geng=4364) into two (he'ni) can never cheat.
+                            continue;
+                        }
+                    }
                     viterbi_hits.push(vc);
                 }
             }
@@ -2987,9 +3008,9 @@ impl ImeDict {
         clean_pins: &[Option<char>],
         prev_ctx: Option<(&str, Option<u32>)>,
     ) -> Vec<(Candidate, f64)> {
-        const BEAM: usize = 16;
+        const BEAM: usize = 24;
         const MAX_WORD_DIGITS: usize = 20;
-        const MAX_TRANSITIONS: usize = 90_000;
+        const MAX_TRANSITIONS: usize = 140_000;
         const FNV_OFFSET: u64 = 0xcbf29ce484222325;
         let n = clean_digits.len();
         let mut dp: Vec<Vec<DpNode<'_>>> = vec![Vec::new(); n + 1];
@@ -3012,9 +3033,9 @@ impl ImeDict {
         let has_user_bigrams = !self.user_bigrams.is_empty();
         let mut bg_buf = String::with_capacity(32);
         let mut pair_buf = String::with_capacity(24);
-        let mut valid_words: Vec<(&str, &str, u32, usize, Option<u32>, f64)> = Vec::with_capacity(20);
+        let mut valid_words: Vec<(&str, &str, u32, usize, Option<u32>, f64)> = Vec::with_capacity(28);
         let mut seen_span_ids: HashSet<usize> = HashSet::new();
-        let mut py_count_buf: Vec<(&str, usize)> = Vec::with_capacity(24);
+        let mut py_count_buf: Vec<(&str, usize)> = Vec::with_capacity(32);
 
         let mut budget = MAX_TRANSITIONS;
         'outer_dp: for pos in 0..n {
@@ -3039,17 +3060,12 @@ impl ImeDict {
 
                 // Fast diverse span sampling without per-span HashMap allocations.
                 // Postings are pre-sorted by frequency descending, so first matches lead.
+                // Keep caps consistent regardless of locked_syllables so tapping an already-matching
+                // leading syllable never mysteriously resurrects previously pruned homophones.
                 valid_words.clear();
                 py_count_buf.clear();
-                let span_all_pinned = clean_pins[pos..end].iter().all(|p| p.is_some());
-                let has_pin_or_lock = span_all_pinned || !effective_locked.is_empty();
-                let per_py_cap = if has_pin_or_lock { 3 } else { 2 };
-                let span_word_cap = if has_pin_or_lock { 14 } else { 12 };
-                let scan_limit = if has_pin_or_lock {
-                    posts.len().min(160)
-                } else {
-                    96
-                };
+                let span_word_cap: usize = 26;
+                let scan_limit: usize = posts.len().min(180);
                 for &id in posts.iter().take(scan_limit) {
                     let i = id as usize;
                     let py = self.entry_pinyin(i);
@@ -3059,6 +3075,7 @@ impl ImeDict {
                     if !matches_entry_pins(py, &clean_pins[pos..end], false) {
                         continue;
                     }
+                    let per_py_cap: usize = if py.contains(' ') { 3 } else { 5 };
                     if let Some(slot) = py_count_buf.iter_mut().find(|(k, _)| *k == py) {
                         if slot.1 >= per_py_cap {
                             continue;
@@ -3070,7 +3087,12 @@ impl ImeDict {
                     let eff = self.effective_score_idx(i);
                     let syl_cnt = py_syllable_count(py);
                     let w = self.entry_word(i);
-                    let cur_wid = self.word_id(w);
+                    let cur_wid = self.word_id(w).filter(|&wid| {
+                        // Secondary/minor single-char readings (e.g. 不=fou, 是=ti, 的=di, 了=liao)
+                        // must not steal the primary reading's Bigrams (e.g. 不(bu)->知道).
+                        syl_cnt > 1
+                            || eff.saturating_add(10_000) >= self.word_keys()[wid as usize].max_freq
+                    });
                     valid_words.push((w, py, eff, syl_cnt, cur_wid, 0.0));
                     if valid_words.len() >= span_word_cap {
                         break;
@@ -3169,6 +3191,40 @@ impl ImeDict {
                             let word_penalty = if syl_cnt <= 1 { -0.75 } else { -0.12 };
                             let trans_ll = if prev.word.is_empty() {
                                 unigram_ll
+                            } else if prev.word_count == 0 {
+                                // Cross-sentence boundary from previously committed word:
+                                // allow a genuine bigram to gently boost, but never apply a -1.25
+                                // backoff penalty when the user starts a new clause/topic.
+                                let user_bg = if has_user_bigrams {
+                                    bg_buf.clear();
+                                    bg_buf.push_str(prev.word);
+                                    bg_buf.push('\t');
+                                    bg_buf.push_str(word);
+                                    self.user_bigrams.get(bg_buf.as_str()).copied()
+                                } else {
+                                    None
+                                };
+                                if let Some((cnt, lt)) = user_bg {
+                                    let eff_cnt = if self.smart_memory_enabled {
+                                        (cnt as f64)
+                                            * 0.5_f64.powf(
+                                                self.user_tick.saturating_sub(lt) as f64 / 800.0,
+                                            )
+                                    } else {
+                                        cnt as f64
+                                    };
+                                    (unigram_ll + 0.8 + eff_cnt.min(8.0) * 0.08).min(-0.15)
+                                } else if let Some(bg_ll) = prev
+                                    .word_id
+                                    .zip(cur_wid)
+                                    .and_then(|(pid, cid)| self.bigram_log10(pid, cid))
+                                {
+                                    bg_ll.max(unigram_ll).min(unigram_ll + 0.85)
+                                } else if static_bigrams_for(prev.word).contains(&word) {
+                                    (unigram_ll + 0.65).min(-0.35)
+                                } else {
+                                    unigram_ll
+                                }
                             } else {
                                 let user_bg = if has_user_bigrams {
                                     bg_buf.clear();
@@ -4572,6 +4628,80 @@ mod reported_bad_case_tests {
             if let Some(t0) = r.candidates.first() {
                 assert!(!t0.text.is_empty(), "{label} top1 non-empty");
             }
+        }
+    }
+
+    #[test]
+    fn reported_viterbi_cross_ctx_pseudo_word_cleanup_and_2026_slang() {
+        let d = dict();
+        // 1. "现在终于" + "更正常一点了" must produce 更正常一点了 at #1 (both with and without prev="终于")
+        for prev in [None, Some("终于")] {
+            let r = d.lookup_with_rich_context("4364943642426494342653", &[], &[], None, prev, 10);
+            let top5: Vec<&str> = r.candidates.iter().take(5).map(|c| c.text.as_str()).collect();
+            eprintln!("更正常一点了 (prev={prev:?}): {top5:?}");
+            assert_eq!(top5.first().copied(), Some("更正常一点了"), "prev={prev:?} top5={top5:?}");
+        }
+        // 2. 像这个 (9426494343) must appear in Top-2 without locking xiang
+        let r_xzg = d.lookup("9426494343", None, 10);
+        let top5_xzg: Vec<&str> = r_xzg.candidates.iter().take(5).map(|c| c.text.as_str()).collect();
+        eprintln!("像这个 (9426494343): {top5_xzg:?}");
+        assert!(top5_xzg.iter().take(2).any(|&w| w == "像这个"), "像这个 not in top2: {top5_xzg:?}");
+
+        // 3. 好多次 / 好多词 (42638624) must lead over 好多比 / 好多此
+        let r_hdc = d.lookup("42638624", None, 10);
+        let top5_hdc: Vec<&str> = r_hdc.candidates.iter().take(5).map(|c| c.text.as_str()).collect();
+        eprintln!("好多次/好多词 (42638624): {top5_hdc:?}");
+        assert!(top5_hdc.iter().take(2).any(|&w| w == "好多次"), "好多次 not in top2: {top5_hdc:?}");
+        assert!(top5_hdc.iter().take(3).any(|&w| w == "好多词"), "好多词 not in top3: {top5_hdc:?}");
+
+        // 4. 牛逼 (64824) must beat/exclude pseudo-word 你太
+        let r_nb = d.lookup("64824", None, 10);
+        let top5_nb: Vec<&str> = r_nb.candidates.iter().take(5).map(|c| c.text.as_str()).collect();
+        eprintln!("牛逼 (64824): {top5_nb:?}");
+        assert_eq!(top5_nb.first().copied(), Some("牛逼"), "牛逼 should be #1: {top5_nb:?}");
+        assert!(!top5_nb.contains(&"你太"), "你太 pseudo-word still in top5: {top5_nb:?}");
+
+        // 5. 滚木 (48668), 牢大 (52632), 哈基米 (425464)
+        let r_gm = d.lookup("48668", None, 10);
+        let top5_gm: Vec<&str> = r_gm.candidates.iter().take(5).map(|c| c.text.as_str()).collect();
+        eprintln!("滚木 (48668): {top5_gm:?}");
+        assert_eq!(top5_gm.first().copied(), Some("滚木"), "滚木 should be #1: {top5_gm:?}");
+
+        let r_ld = d.lookup("52632", None, 10);
+        let top5_ld: Vec<&str> = r_ld.candidates.iter().take(5).map(|c| c.text.as_str()).collect();
+        eprintln!("牢大 (52632): {top5_ld:?}");
+        assert!(top5_ld.iter().take(3).any(|&w| w == "牢大"), "牢大 not in top3: {top5_ld:?}");
+        assert!(!top5_ld.iter().take(3).any(|&w| w == "看大"), "看大 fragment still in top3: {top5_ld:?}");
+
+        let r_hjm = d.lookup("425464", None, 10);
+        let top5_hjm: Vec<&str> = r_hjm.candidates.iter().take(5).map(|c| c.text.as_str()).collect();
+        eprintln!("哈基米 (425464): {top5_hjm:?}");
+        assert_eq!(top5_hjm.first().copied(), Some("哈基米"), "哈基米 should be #1: {top5_hjm:?}");
+
+        // 6. Single-char spoken inversions: 像 in xiang top2, 次/词 in ci top2
+        let r_xiang = d.lookup_with_constraints("94264", &["xiang".to_string()], &[], 10);
+        let top4_xiang: Vec<&str> = r_xiang.candidates.iter().take(4).map(|c| c.text.as_str()).collect();
+        eprintln!("xiang singles: {top4_xiang:?}");
+        assert!(top4_xiang.iter().take(2).any(|&w| w == "像"), "像 not in xiang top2: {top4_xiang:?}");
+
+        let r_ci = d.lookup_with_constraints("24", &["ci".to_string()], &[], 10);
+        let top4_ci: Vec<&str> = r_ci.candidates.iter().take(4).map(|c| c.text.as_str()).collect();
+        eprintln!("ci singles: {top4_ci:?}");
+        assert!(top4_ci.iter().take(2).any(|&w| w == "次") && top4_ci.iter().take(2).any(|&w| w == "词"), "次/词 not in ci top2: {top4_ci:?}");
+
+        // 7. Left sidebar stays fixed length + alphabetical order (gun before guo, geng before he)
+        assert_eq!(r_gm.syllables.first().map(|s| s.as_str()), Some("gun"));
+        let r_4364 = d.lookup("4364943642426494342653", None, 10);
+        eprintln!("4364 sidebar: {:?}", &r_4364.syllables[..r_4364.syllables.len().min(6)]);
+        assert_eq!(r_4364.syllables.first().map(|s| s.as_str()), Some("geng"));
+
+        // 8. Archaic polyphone readings (不=fou, 是=ti, 有=wei) must never hijack sentences!
+        for prev in [None, Some("已经")] {
+            let r_dzd = d.lookup_with_rich_context("368944326", &[], &[], None, prev, 10);
+            let top5_dzd: Vec<&str> = r_dzd.candidates.iter().take(5).map(|c| c.text.as_str()).collect();
+            eprintln!("都知道 (368944326, prev={prev:?}): {top5_dzd:?}");
+            assert_eq!(top5_dzd.first().copied(), Some("都知道"), "368944326 top1 must be 都知道: {top5_dzd:?}");
+            assert!(!top5_dzd.contains(&"不知道"), "fou'zhi'dao must NEVER produce 不知道: {top5_dzd:?}");
         }
     }
 }

@@ -3,7 +3,7 @@ use crate::pack_crypto::{aead_open, zeroize};
 fn expected_item_count(kind: u8) -> Option<usize> {
     match kind {
         0 | 1 | 2 => Some(3),
-        3 => Some(1),
+        3 | 4 => Some(1),
         _ => None,
     }
 }

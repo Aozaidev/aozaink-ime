@@ -38,6 +38,9 @@ pub struct ImeEngine {
     mode: ImeMode,
     digits: String,
     pinned_letters: Vec<Option<char>>,
+    t9_taps: Vec<Option<crate::t9_spatial::RawT9Tap>>,
+    cur_t9_sess_ctx: Option<(Vec<f32>, usize, f32)>,
+    last_t9_sess_ctx: Option<(Vec<f32>, std::time::Instant, f32)>,
     locked_syllables: Vec<String>,
     dict: ImeDict,
     fuzzy_pinyin: bool,
@@ -71,6 +74,9 @@ impl ImeEngine {
             mode: ImeMode::ChineseT9,
             digits: String::new(),
             pinned_letters: Vec::new(),
+            t9_taps: Vec::new(),
+            cur_t9_sess_ctx: None,
+            last_t9_sess_ctx: None,
             locked_syllables: Vec::new(),
             dict: ImeDict::new_embedded(),
             fuzzy_pinyin: false,
@@ -105,6 +111,7 @@ impl ImeEngine {
         self.mode = mode;
         self.digits.clear();
         self.pinned_letters.clear();
+        self.t9_taps.clear();
         self.locked_syllables.clear();
         self.cached_active_locked = None;
         self.prev2_committed = None;
@@ -129,6 +136,7 @@ impl ImeEngine {
                 self.cached_associations.clear();
                 self.digits.push(digit);
                 self.pinned_letters.push(None);
+                self.t9_taps.push(None);
                 self.recompute();
             }
             return self.snapshot(None, false);
@@ -145,6 +153,7 @@ impl ImeEngine {
                 self.cached_associations.clear();
                 self.digits.push(digit);
                 self.pinned_letters.push(None);
+                self.t9_taps.push(None);
                 self.validate_locked_syllables();
                 self.recompute();
                 self.snapshot(auto_committed, false)
@@ -157,6 +166,7 @@ impl ImeEngine {
                     self.last_commit_receipt = None;
                     self.digits.push('1');
                     self.pinned_letters.push(None);
+                    self.t9_taps.push(None);
                     self.recompute();
                     return self.snapshot(None, false);
                 }
@@ -164,12 +174,174 @@ impl ImeEngine {
                     self.cached_associations.clear();
                     self.digits.push('\'');
                     self.pinned_letters.push(None);
+                    self.t9_taps.push(None);
                     self.recompute();
                 }
                 self.snapshot(None, false)
             }
             _ => self.snapshot(None, false),
         }
+    }
+
+    /// Streams a raw T9 3x3 grid tap through T9SpatialNet v2 (with Hybrid Core Guardrail).
+    /// When the current composing buffer consists purely of unpinned, unlocked taps, the
+    /// entire tap sequence is re-decoded so BiGRU + Session FiLM can retroactively correct
+    /// earlier edge taps as drift context accumulates.
+    pub fn input_t9_tap(
+        &mut self,
+        tap: crate::t9_spatial::RawT9Tap,
+        key_rects_norm: &[[f32; 4]; 9],
+        aspect: f32,
+    ) -> ImeState {
+        let fallback_idx =
+            crate::t9_spatial::nearest_key_idx(tap.up_x, tap.up_y, key_rects_norm, aspect);
+        let fallback_digit = (b'1' + fallback_idx as u8) as char;
+
+        if self.mode != ImeMode::ChineseT9
+            || self.is_number_mode()
+            || !crate::t9_spatial::is_global_t9_spatial_ready()
+        {
+            return self.input_t9_digit(fallback_digit);
+        }
+
+        let auto_committed = if self.digits.len() >= MAX_COMPOSING_DIGITS {
+            self.commit_top_or_space()
+                .committed_text
+                .filter(|s| s != " ")
+        } else {
+            None
+        };
+
+        let prev_ctx_vec: Option<Vec<f32>> = match &self.last_t9_sess_ctx {
+            Some((ctx, ts, prev_aspect))
+                if ts.elapsed().as_secs() <= 60 && (aspect - *prev_aspect).abs() <= 0.05 =>
+            {
+                Some(ctx.clone())
+            }
+            Some(_) => {
+                self.last_t9_sess_ctx = None;
+                None
+            }
+            None => None,
+        };
+
+        let pure_tap_stream = self.locked_syllables.is_empty()
+            && self.pinned_letters.iter().all(|p| p.is_none())
+            && self.t9_taps.len() == self.digits.len()
+            && self.t9_taps.iter().all(|t| t.is_some());
+
+        if pure_tap_stream {
+            let mut seq: Vec<crate::t9_spatial::RawT9Tap> =
+                self.t9_taps.iter().filter_map(|t| *t).collect();
+            seq.push(tap);
+            let mut decoded = match crate::t9_spatial::decode_with_global_t9_spatial_ctx(
+                &seq,
+                key_rects_norm,
+                aspect,
+                prev_ctx_vec.as_deref(),
+            ) {
+                Some((s, ctx)) => {
+                    if !ctx.is_empty() {
+                        self.cur_t9_sess_ctx = Some((ctx, seq.len(), aspect));
+                    }
+                    s
+                }
+                None => {
+                    let mut s = self.digits.clone();
+                    s.push(fallback_digit);
+                    s
+                }
+            };
+
+            // Guard C: on the very first tap, never enter number mode unless down or up
+            // actually landed on key '1'.
+            if seq.len() == 1 && decoded == "1" {
+                let down_idx = crate::t9_spatial::nearest_key_idx(
+                    tap.down_x,
+                    tap.down_y,
+                    key_rects_norm,
+                    aspect,
+                );
+                if fallback_digit != '1' && down_idx != 0 {
+                    decoded = fallback_digit.to_string();
+                }
+            }
+
+            self.cached_associations.clear();
+            if decoded.len() == 1 && decoded == "1" {
+                self.prev2_committed = None;
+                self.last_committed = None;
+                self.last_commit_receipt = None;
+                self.digits.clear();
+                self.pinned_letters.clear();
+                self.t9_taps.clear();
+                self.cur_t9_sess_ctx = None;
+                self.digits.push('1');
+                self.pinned_letters.push(None);
+                self.t9_taps.push(Some(tap));
+                self.recompute();
+                return self.snapshot(auto_committed, false);
+            }
+
+            self.digits.clear();
+            self.pinned_letters.clear();
+            self.t9_taps.clear();
+            for (idx, ch) in decoded.chars().enumerate() {
+                let raw_t = seq.get(idx).copied();
+                match ch {
+                    '2'..='9' => {
+                        self.digits.push(ch);
+                        self.pinned_letters.push(None);
+                        self.t9_taps.push(raw_t);
+                    }
+                    '1' => {
+                        if idx == 0 {
+                            self.digits.push('1');
+                            self.pinned_letters.push(None);
+                            self.t9_taps.push(raw_t);
+                        } else if !self.digits.ends_with('\'') {
+                            self.digits.push('\'');
+                            self.pinned_letters.push(None);
+                            self.t9_taps.push(raw_t);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            self.validate_locked_syllables();
+            self.recompute();
+            return self.snapshot(auto_committed, false);
+        }
+
+        // Mixed session (has locked syllables or pinned flick letters): decode using available
+        // tap context and apply only the newly resolved trailing digit.
+        let mut seq: Vec<crate::t9_spatial::RawT9Tap> =
+            self.t9_taps.iter().filter_map(|t| *t).collect();
+        seq.push(tap);
+        let chosen = crate::t9_spatial::decode_with_global_t9_spatial_ctx(
+            &seq,
+            key_rects_norm,
+            aspect,
+            prev_ctx_vec.as_deref(),
+        )
+        .and_then(|(s, ctx)| {
+            if !ctx.is_empty() {
+                self.cur_t9_sess_ctx = Some((ctx, seq.len(), aspect));
+            }
+            s.chars().last()
+        })
+        .unwrap_or(fallback_digit);
+        let before_len = self.digits.len();
+        let mut st = self.input_t9_digit(chosen);
+        if self.digits.len() > before_len {
+            if let Some(last) = self.t9_taps.last_mut() {
+                *last = Some(tap);
+            }
+        }
+        if st.committed_text.is_none() {
+            st.committed_text = auto_committed;
+        }
+        st
     }
 
     /// Inputs an exact pinyin letter (e.g. from 9-key directional flick) as both its T9
@@ -186,6 +358,7 @@ impl ImeEngine {
         let committed = if self.is_number_mode() {
             let num = std::mem::take(&mut self.digits);
             self.pinned_letters.clear();
+            self.t9_taps.clear();
             self.locked_syllables.clear();
             self.session_pieces.clear();
             self.prev2_committed = None;
@@ -202,6 +375,7 @@ impl ImeEngine {
         self.cached_associations.clear();
         self.digits.push(digit);
         self.pinned_letters.push(Some(normalized));
+        self.t9_taps.push(None);
         self.validate_locked_syllables();
         self.recompute();
         self.snapshot(committed, false)
@@ -249,6 +423,8 @@ impl ImeEngine {
         if self.is_number_mode() {
             self.digits.clear();
             self.pinned_letters.clear();
+            self.t9_taps.clear();
+            self.cur_t9_sess_ctx = None;
             self.locked_syllables.clear();
             self.session_pieces.clear();
             self.cached_associations.clear();
@@ -289,7 +465,12 @@ impl ImeEngine {
         }
 
         if is_emoji {
-            self.consume_front_digits(consume);
+            if let Some((ctx, n_taps, aspect)) = self.cur_t9_sess_ctx.take() {
+            if n_taps >= 3 && !self.private_mode {
+                self.last_t9_sess_ctx = Some((ctx, std::time::Instant::now(), aspect));
+            }
+        }
+        self.consume_front_digits(consume);
             self.validate_locked_syllables();
             self.prev2_committed = None;
             self.last_committed = None;
@@ -307,6 +488,11 @@ impl ImeEngine {
                 .push((chosen.text.clone(), chosen.pinyin.clone()));
         }
 
+        if let Some((ctx, n_taps, aspect)) = self.cur_t9_sess_ctx.take() {
+            if n_taps >= 3 && !self.private_mode {
+                self.last_t9_sess_ctx = Some((ctx, std::time::Instant::now(), aspect));
+            }
+        }
         self.consume_front_digits(consume);
         self.validate_locked_syllables();
         if !self.private_mode {
@@ -472,6 +658,8 @@ impl ImeEngine {
         self.last_commit_receipt = None;
         if app_changed || private_mode {
             self.prev2_committed = None;
+            self.last_t9_sess_ctx = None;
+            self.cur_t9_sess_ctx = None;
             self.last_committed = None;
             self.dict.clear_session_cache();
         }
@@ -740,6 +928,8 @@ impl ImeEngine {
             let raw = std::mem::take(&mut self.digits);
             let display = std::mem::take(&mut self.cached_display);
             self.pinned_letters.clear();
+            self.t9_taps.clear();
+            self.cur_t9_sess_ctx = None;
             self.locked_syllables.clear();
             self.session_pieces.clear();
             self.cached_associations.clear();
@@ -762,6 +952,7 @@ impl ImeEngine {
         if !self.digits.is_empty() {
             self.digits.pop();
             self.pinned_letters.pop();
+            self.t9_taps.pop();
             if self.digits.is_empty() {
                 self.session_pieces.clear();
             }
@@ -784,6 +975,8 @@ impl ImeEngine {
     pub fn clear_composing(&mut self) -> ImeState {
         self.digits.clear();
         self.pinned_letters.clear();
+        self.t9_taps.clear();
+        self.cur_t9_sess_ctx = None;
         self.locked_syllables.clear();
         self.session_pieces.clear();
         self.cached_associations.clear();
@@ -842,6 +1035,7 @@ impl ImeEngine {
         }
         self.digits.drain(..start);
         self.pinned_letters.drain(..start.min(self.pinned_letters.len()));
+        self.t9_taps.drain(..start.min(self.t9_taps.len()));
     }
 
     fn slice_from_clean_offset(&self, clean_offset: usize) -> (&str, &[Option<char>]) {
@@ -1018,16 +1212,6 @@ impl ImeEngine {
             display.push('\'');
         }
         self.cached_display = display;
-        if self.locked_syllables.is_empty() {
-            if let Some(first_seg) = self.cached_display.split('\'').next() {
-                if let Some(pos) = self.cached_syllables.iter().position(|s| s == first_seg) {
-                    if pos > 0 {
-                        let active = self.cached_syllables.remove(pos);
-                        self.cached_syllables.insert(0, active);
-                    }
-                }
-            }
-        }
         crate::emoji::inject_emojis_into_candidates(
             &mut self.cached_candidates,
             self.emoji_candidates_enabled,

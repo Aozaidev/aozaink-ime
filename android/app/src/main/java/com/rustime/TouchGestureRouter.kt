@@ -77,6 +77,9 @@ internal class TouchGestureRouter(
         var downX = 0f
         var downY = 0f
         var downTimeMs = 0L
+        var lastT9TapUpTimeMs = 0L
+        var peakT9Major = 0f
+        var peakT9Minor = 0f
         var downBtn: Button? = null
         var downDigit: Char? = null
         var inFlick = false
@@ -108,8 +111,12 @@ internal class TouchGestureRouter(
         fun commitT9Pointer(
             upX: Float,
             upY: Float,
+            upTimeMs: Long,
             startX: Float,
             startY: Float,
+            startTimeMs: Long,
+            majorPx: Float,
+            minorPx: Float,
             dChar: Char?,
             wasFlick: Boolean,
         ) {
@@ -140,12 +147,64 @@ internal class TouchGestureRouter(
                 }
             } else {
                 if (t9Rects.isEmpty()) rebuildT9Rects(t9DigitButtons, t9DigitGrid)
-                val resolved = service.nativeIme.resolveT9Key(upX, upY, t9KeysStr, t9Rects)
-                val fallback = findNearestButton(upX, upY, t9DigitButtons, t9DigitGrid)
-                    ?.tag?.toString()?.firstOrNull()
-                val digit = resolved ?: fallback
-                if (digit != null) {
-                    service.applyImeState(service.nativeIme.inputDigit(digit))
+                val gw = t9DigitGrid.width.toFloat()
+                val gh = t9DigitGrid.height.toFloat()
+                if (service.t9SpatialModelReady && service.dynamicHitboxEnabled && gw > 1f && gh > 1f && t9Rects.size >= 36) {
+                    val rectsNorm = FloatArray(36)
+                    for (k in 0 until 9) {
+                        val idx = t9KeysStr.indexOf(('1' + k))
+                        if (idx >= 0 && idx * 4 + 3 < t9Rects.size) {
+                            val cx = t9Rects[idx * 4]
+                            val cy = t9Rects[idx * 4 + 1]
+                            val bw = t9Rects[idx * 4 + 2]
+                            val bh = t9Rects[idx * 4 + 3]
+                            rectsNorm[k * 4] = (cx - bw * 0.5f) / gw
+                            rectsNorm[k * 4 + 1] = (cy - bh * 0.5f) / gh
+                            rectsNorm[k * 4 + 2] = (cx + bw * 0.5f) / gw
+                            rectsNorm[k * 4 + 3] = (cy + bh * 0.5f) / gh
+                        } else {
+                            val col = k % 3
+                            val row = k / 3
+                            rectsNorm[k * 4] = col / 3f
+                            rectsNorm[k * 4 + 1] = row / 3f
+                            rectsNorm[k * 4 + 2] = (col + 1) / 3f
+                            rectsNorm[k * 4 + 3] = (row + 1) / 3f
+                        }
+                    }
+                    val majNormRaw = majorPx / gw
+                    val minNormRaw = minorPx / gh
+                    val hasArea = majorPx > 1.5f && minorPx > 1.5f &&
+                        majNormRaw in 0.03f..1.20f && minNormRaw in 0.03f..1.50f
+                    val ikiMs = if (service.nativeIme.hasComposingDigits() && lastT9TapUpTimeMs > 0L) {
+                        (startTimeMs - lastT9TapUpTimeMs).coerceAtLeast(0L).toFloat()
+                    } else {
+                        0f
+                    }
+                    lastT9TapUpTimeMs = upTimeMs
+                    val durMs = (upTimeMs - startTimeMs).coerceAtLeast(0L).toFloat()
+                    service.applyImeState(
+                        service.nativeIme.inputT9Tap(
+                            downX = startX / gw,
+                            downY = startY / gh,
+                            upX = upX / gw,
+                            upY = upY / gh,
+                            majorNorm = if (hasArea) majNormRaw else 0f,
+                            minorNorm = if (hasArea) minNormRaw else 0f,
+                            hasArea = hasArea,
+                            durMs = durMs,
+                            ikiMs = ikiMs,
+                            aspect = gw / gh,
+                            rectsNorm = rectsNorm,
+                        ),
+                    )
+                } else {
+                    val resolved = service.nativeIme.resolveT9Key(upX, upY, t9KeysStr, t9Rects)
+                    val fallback = findNearestButton(upX, upY, t9DigitButtons, t9DigitGrid)
+                        ?.tag?.toString()?.firstOrNull()
+                    val digit = resolved ?: fallback
+                    if (digit != null) {
+                        service.applyImeState(service.nativeIme.inputDigit(digit))
+                    }
                 }
             }
         }
@@ -158,6 +217,8 @@ internal class TouchGestureRouter(
                     downX = event.getX(0)
                     downY = event.getY(0)
                     downTimeMs = event.eventTime
+                    peakT9Major = event.getTouchMajor(0)
+                    peakT9Minor = event.getTouchMinor(0)
                     inFlick = false
                     holdFlickArmed = false
                     movedBeyondTap = false
@@ -199,8 +260,12 @@ internal class TouchGestureRouter(
                         commitT9Pointer(
                             event.getX(prevIdx),
                             event.getY(prevIdx),
+                            event.eventTime,
                             downX,
                             downY,
+                            downTimeMs,
+                            maxOf(peakT9Major, event.getTouchMajor(prevIdx)),
+                            maxOf(peakT9Minor, event.getTouchMinor(prevIdx)),
                             downDigit,
                             inFlick,
                         )
@@ -213,6 +278,8 @@ internal class TouchGestureRouter(
                     downX = event.getX(newIdx)
                     downY = event.getY(newIdx)
                     downTimeMs = event.eventTime
+                    peakT9Major = event.getTouchMajor(newIdx)
+                    peakT9Minor = event.getTouchMinor(newIdx)
                     inFlick = false
                     holdFlickArmed = false
                     movedBeyondTap = false
@@ -243,6 +310,8 @@ internal class TouchGestureRouter(
                         t9HwOverlay.appendExternalPoint(x, y, event.eventTime)
                         return@setOnTouchListener true
                     }
+                    peakT9Major = maxOf(peakT9Major, event.getTouchMajor(idx))
+                    peakT9Minor = maxOf(peakT9Minor, event.getTouchMinor(idx))
 
                     val dx = x - downX
                     val dy = y - downY
@@ -338,6 +407,9 @@ internal class TouchGestureRouter(
                             val wasFlick = inFlick
                             val startX = downX
                             val startY = downY
+                            val startT = downTimeMs
+                            val maj = maxOf(peakT9Major, event.getTouchMajor(upIdx))
+                            val min = maxOf(peakT9Minor, event.getTouchMinor(upIdx))
                             activePointerId = MotionEvent.INVALID_POINTER_ID
                             inFlick = false
                             holdFlickArmed = false
@@ -346,8 +418,12 @@ internal class TouchGestureRouter(
                             commitT9Pointer(
                                 event.getX(upIdx),
                                 event.getY(upIdx),
+                                event.eventTime,
                                 startX,
                                 startY,
+                                startT,
+                                maj,
+                                min,
                                 dChar,
                                 wasFlick,
                             )
@@ -377,6 +453,9 @@ internal class TouchGestureRouter(
                             val wasFlick = inFlick
                             val startX = downX
                             val startY = downY
+                            val startT = downTimeMs
+                            val maj = maxOf(peakT9Major, event.getTouchMajor(idx))
+                            val min = maxOf(peakT9Minor, event.getTouchMinor(idx))
                             activePointerId = MotionEvent.INVALID_POINTER_ID
                             inFlick = false
                             holdFlickArmed = false
@@ -385,8 +464,12 @@ internal class TouchGestureRouter(
                             commitT9Pointer(
                                 event.getX(idx),
                                 event.getY(idx),
+                                event.eventTime,
                                 startX,
                                 startY,
+                                startT,
+                                maj,
+                                min,
                                 dChar,
                                 wasFlick,
                             )

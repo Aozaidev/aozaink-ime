@@ -26,6 +26,7 @@ PACKS = {
     0: ["swype/config.bin", "swype/model.safetensors", "swype/lexicon.tsv"],
     1: ["mixsingle4/config.bin", "mixsingle4/model.safetensors", "mixsingle4/vocab.json"],
     2: ["asr/small_spd/config.bin", "asr/small_spd/model.safetensors", "asr/vocab.json"],
+    4: ["t9_spatial/t9_spatial_v3_fp16.safetensors"],
 }
 
 MASK_U32 = 0xFFFFFFFF

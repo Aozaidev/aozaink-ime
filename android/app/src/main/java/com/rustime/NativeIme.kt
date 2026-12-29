@@ -49,6 +49,37 @@ class NativeIme(private val context: Context? = null) {
 
     fun inputDigit(digit: Char): ImeState = parseState(nativeInputDigit(nativePtr, digit))
 
+    fun initT9Spatial(weights: ByteArray): Boolean = nativeInitT9Spatial(weights)
+
+    fun inputT9Tap(
+        downX: Float,
+        downY: Float,
+        upX: Float,
+        upY: Float,
+        majorNorm: Float,
+        minorNorm: Float,
+        hasArea: Boolean,
+        durMs: Float,
+        ikiMs: Float,
+        aspect: Float,
+        rectsNorm: FloatArray,
+    ): ImeState = parseState(
+        nativeInputT9Tap(
+            nativePtr,
+            downX,
+            downY,
+            upX,
+            upY,
+            majorNorm,
+            minorNorm,
+            hasArea,
+            durMs,
+            ikiMs,
+            aspect,
+            rectsNorm,
+        ),
+    )
+
     fun inputExactLetter(letter: Char): ImeState =
         parseState(nativeInputExactLetter(nativePtr, letter))
 
@@ -190,6 +221,11 @@ class NativeIme(private val context: Context? = null) {
     fun initAsrEnc(data: ByteArray): Boolean {
         val ctx = context ?: return false
         return nativeInitAsrEnc(certDerOf(ctx), data)
+    }
+
+    fun initT9SpatialEnc(data: ByteArray): Boolean {
+        val ctx = context ?: return false
+        return nativeInitT9SpatialEnc(certDerOf(ctx), data)
     }
 
     @Suppress("DEPRECATION")
@@ -531,6 +567,25 @@ class NativeIme(private val context: Context? = null) {
     private external fun nativeTranscribeAsr(
         ptr: Long,
         pcm: FloatArray,
+    ): String
+
+    private external fun nativeInitT9Spatial(weights: ByteArray): Boolean
+
+    private external fun nativeInitT9SpatialEnc(certDer: ByteArray, data: ByteArray): Boolean
+
+    private external fun nativeInputT9Tap(
+        ptr: Long,
+        downX: Float,
+        downY: Float,
+        upX: Float,
+        upY: Float,
+        majorNorm: Float,
+        minorNorm: Float,
+        hasArea: Boolean,
+        durMs: Float,
+        ikiMs: Float,
+        aspect: Float,
+        rectsNorm: FloatArray,
     ): String
 
     companion object {

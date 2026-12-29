@@ -88,6 +88,8 @@ class RustImeService : InputMethodService() {
     internal var zhSwypeEnabled = true
     @Volatile
     internal var swypeModelReady = false
+    @Volatile
+    internal var t9SpatialModelReady = false
     internal var lastSwypeCommittedWord = ""
     internal var lastSwypeInsertedLeadingSpace = false
     internal var zhSwypeCandidates: List<String> = emptyList()
@@ -132,8 +134,9 @@ class RustImeService : InputMethodService() {
         handwritingController.executeSerial {
             val ok = try {
                 val enc = readEncryptedAsset(assets, "m3.bin")
-                if (enc != null) {
-                    nativeIme.loadBinaryDictEnc(enc)
+                val encOk = if (enc != null) nativeIme.loadBinaryDictEnc(enc) else false
+                if (encOk) {
+                    true
                 } else {
                     val bytes = assets.open("dict/ime_dict.bin").use { it.readBytes() }
                     nativeIme.loadBinaryDict(bytes)
@@ -157,6 +160,17 @@ class RustImeService : InputMethodService() {
                 false
             }
             swypeModelReady = swypeOk
+            t9SpatialModelReady = try {
+                val encT9 = readEncryptedAsset(assets, "m4.bin")
+                if (encT9 != null) {
+                    nativeIme.initT9SpatialEnc(encT9)
+                } else {
+                    val t9w = assets.open("t9_spatial/t9_spatial_v3_fp16.safetensors").use { it.readBytes() }
+                    nativeIme.initT9Spatial(t9w)
+                }
+            } catch (_: Exception) {
+                false
+            }
             for (packId in enabledDomainPacks.toList()) {
                 loadDomainPackIntoNative(packId)
             }

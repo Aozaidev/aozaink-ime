@@ -11,6 +11,7 @@ pub(crate) mod pack_key;
 pub mod pack_loader;
 pub mod swype;
 pub mod t9;
+pub mod t9_spatial;
 
 pub use engine::{ImeEngine, ImeMode, ImeState};
 pub use handwriting::HandwritingBackend;
@@ -1024,6 +1025,94 @@ pub(crate) mod android_jni {
             }
             None => 0,
         }
+    }
+
+    pub(crate) extern "system" fn jni_fn_nativeInitT9Spatial<'local>(
+        env: JNIEnv<'local>,
+        _this: JObject<'local>,
+        weights: JByteArray<'local>,
+    ) -> jboolean {
+        let Ok(bytes) = env.convert_byte_array(weights) else {
+            return 0;
+        };
+        if crate::t9_spatial::init_global_t9_spatial(&bytes).is_ok() {
+            1
+        } else {
+            0
+        }
+    }
+
+    pub(crate) extern "system" fn jni_fn_nativeInitT9SpatialEnc<'local>(
+        mut env: JNIEnv<'local>,
+        _this: JObject<'local>,
+        cert_der: JByteArray<'local>,
+        data: JByteArray<'local>,
+    ) -> jboolean {
+        match decrypt_items(&mut env, 4, cert_der, data) {
+            Some((mut inner, ranges)) if ranges.len() == 1 => {
+                let weights = &inner[ranges[0].0..ranges[0].1];
+                let ok = crate::t9_spatial::init_global_t9_spatial(weights).is_ok();
+                crate::pack_crypto::zeroize(&mut inner);
+                if ok { 1 } else { 0 }
+            }
+            Some((mut inner, _)) => {
+                crate::pack_crypto::zeroize(&mut inner);
+                0
+            }
+            None => 0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) extern "system" fn jni_fn_nativeInputT9Tap<'local>(
+        mut env: JNIEnv<'local>,
+        _this: JObject<'local>,
+        ptr: jlong,
+        down_x: jfloat,
+        down_y: jfloat,
+        up_x: jfloat,
+        up_y: jfloat,
+        major_norm: jfloat,
+        minor_norm: jfloat,
+        has_area: jboolean,
+        dur_ms: jfloat,
+        iki_ms: jfloat,
+        aspect: jfloat,
+        rects_norm: JFloatArray<'local>,
+    ) -> jstring {
+        let mut rect_buf = [0.0f32; 36];
+        let mut key_rects = [[0.0f32; 4]; 9];
+        if env.get_float_array_region(rects_norm, 0, &mut rect_buf).is_ok() {
+            for k in 0..9 {
+                key_rects[k] = [
+                    rect_buf[k * 4],
+                    rect_buf[k * 4 + 1],
+                    rect_buf[k * 4 + 2],
+                    rect_buf[k * 4 + 3],
+                ];
+            }
+        } else {
+            for k in 0..9 {
+                let c = (k % 3) as f32;
+                let r = (k / 3) as f32;
+                key_rects[k] = [c / 3.0, r / 3.0, (c + 1.0) / 3.0, (r + 1.0) / 3.0];
+            }
+        }
+        let tap = crate::t9_spatial::RawT9Tap {
+            down_x,
+            down_y,
+            up_x,
+            up_y,
+            major_norm,
+            minor_norm,
+            has_area: has_area != 0,
+            dur_ms,
+            iki_ms,
+        };
+        let state = unsafe {
+            with_engine(ptr, |eng| eng.input_t9_tap(tap, &key_rects, aspect))
+        };
+        state_to_jstring(&mut env, &state)
     }
 }
 

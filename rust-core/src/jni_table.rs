@@ -52,5 +52,8 @@ pub(crate) fn native_methods() -> Vec<NativeMethod> {
         NativeMethod { name: JNIString::from("nativeInitAsr"), sig: JNIString::from("([B[BLjava/lang/String;)Z"), fn_ptr: crate::android_jni::jni_fn_nativeInitAsr as *mut std::ffi::c_void },
         NativeMethod { name: JNIString::from("nativeUnloadAsr"), sig: JNIString::from("()V"), fn_ptr: crate::android_jni::jni_fn_nativeUnloadAsr as *mut std::ffi::c_void },
         NativeMethod { name: JNIString::from("nativeTranscribeAsr"), sig: JNIString::from("(J[F)Ljava/lang/String;"), fn_ptr: crate::android_jni::jni_fn_nativeTranscribeAsr as *mut std::ffi::c_void },
+        NativeMethod { name: JNIString::from("nativeInitT9Spatial"), sig: JNIString::from("([B)Z"), fn_ptr: crate::android_jni::jni_fn_nativeInitT9Spatial as *mut std::ffi::c_void },
+        NativeMethod { name: JNIString::from("nativeInitT9SpatialEnc"), sig: JNIString::from("([B[B)Z"), fn_ptr: crate::android_jni::jni_fn_nativeInitT9SpatialEnc as *mut std::ffi::c_void },
+        NativeMethod { name: JNIString::from("nativeInputT9Tap"), sig: JNIString::from("(JFFFFFFZFFF[F)Ljava/lang/String;"), fn_ptr: crate::android_jni::jni_fn_nativeInputT9Tap as *mut std::ffi::c_void },
     ]
 }
